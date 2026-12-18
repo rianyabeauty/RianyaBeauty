@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#26362A">
+<link rel="icon" type="image/png" href="logo.png">
+<title>RIANYA · Store Admin</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=Jost:wght@300;400;500;600&display=swap">
+<link rel="stylesheet" href="admin.css?v=9">
+</head>
+<body>
+<section id="login" class="login" hidden>
+  <form id="loginForm" class="card login-card">
+    <img class="logo-login" src="logo.png" alt="RIANYA"><p class="muted">Store admin</p>
+    <label>Email<input id="lEmail" type="email" autocomplete="username" required></label>
+    <label>Password<input id="lPass" type="password" autocomplete="current-password" required></label>
+    <button class="btn" type="submit">Log in</button>
+    <p class="err" id="lErr" hidden></p>
+  </form>
+</section>
+
+<div id="app" class="app" hidden>
+  <header class="topbar">
+    <button class="icon" id="menuBtn" aria-label="Open menu">☰</button>
+    <img class="logo-top" src="logo-light.png" alt="RIANYA"><a class="icon" href="/" target="_blank" rel="noopener" aria-label="View website">↗</a>
+  </header>
+  <aside class="side" id="side">
+    <div class="logo-side"><img src="logo-light.png" alt="RIANYA"><span>Store admin</span></div>
+    <nav id="nav">
+      <a href="#/home" data-tab="home"><i>⌂</i>Home</a>
+      <a href="#/orders" data-tab="orders"><i>▤</i>Orders <span class="nb" id="nbShip" hidden></span></a>
+      <p class="navk">Analytics</p>
+      <a href="#/analytics" data-tab="analytics"><i>◔</i>Dashboard</a>
+      <a href="#/live" data-tab="live"><i>◉</i>Live tracking <span class="nb live" id="nbLive" hidden></span></a>
+      <a href="#/abandoned" data-tab="abandoned"><i>◫</i>Abandoned checkouts <span class="nb warn" id="nbAb" hidden></span></a>
+      <a href="#/daily" data-tab="daily"><i>✆</i>Daily report</a>
+      <a href="#/reports" data-tab="reports"><i>☰</i>Reports</a>
+      <a href="#/delivery" data-tab="delivery"><i>⛟</i>Delivery &amp; RTO</a>
+      <a href="#/gst" data-tab="gst"><i>₹</i>GST &amp; tax</a>
+      <a href="#/profit" data-tab="profit"><i>◆</i>True profit</a>
+      <a href="#/expenses" data-tab="expenses"><i>−</i>Expenses</a>
+      <p class="navk">Store</p>
+      <a href="#/content" data-tab="content"><i>✎</i>Website content</a>
+      <a href="#/products" data-tab="products"><i>❒</i>Products &amp; stock <span class="nb warn" id="nbLow" hidden></span></a>
+      <a href="#/customers" data-tab="customers"><i>☺</i>Customers</a>
+      <a href="#/accounts" data-tab="accounts"><i>⚿</i>Customer logins</a>
+      <a href="#/meta" data-tab="meta"><i>◎</i>Meta ads</a>
+      <a href="#/reviews" data-tab="reviews"><i>★</i>Reviews <span class="nb" id="nbRv" hidden></span></a>
+      <a href="#/emails" data-tab="emails"><i>✉</i>Customer emails</a>
+      <a href="#/courier" data-tab="courier"><i>⇢</i>Delhivery tracking</a>
+      <a href="#/coupons" data-tab="coupons"><i>%</i>Discount codes</a>
+      <a href="#/messages" data-tab="messages"><i>✉</i>Messages <span class="nb" id="nbMsg" hidden></span></a>
+      <a href="#/subs" data-tab="subs"><i>✦</i>Newsletter</a>
+      <a href="#/team" data-tab="team" hidden><i>⚑</i>Team &amp; access</a>
+      <a href="#/settings" data-tab="settings"><i>⚙</i>Settings</a>
+    </nav>
+    <div class="grow"></div>
+    <a href="/" target="_blank" rel="noopener" class="muted small">View website ↗</a>
+    <button class="link" id="logout">Log out</button>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+  <main id="main"></main>
+</div>
+
+<div class="modal" id="modal" hidden><div class="modal-in card" id="modalIn"></div></div>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="/content.js?v=4"></script>
+<script src="admin.js?v=17"></script>
+</body>
+</html>
