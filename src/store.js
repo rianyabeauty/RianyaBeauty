@@ -1,5 +1,5 @@
 'use strict';
-const { db } = require('./db');
+const { sql } = require('./db');
 
 const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const CFG = () => ({
@@ -10,27 +10,28 @@ const CFG = () => ({
   codEnabled: String(process.env.COD_ENABLED || 'true') !== 'false'
 });
 
-function allProducts() {
-  return db.prepare('SELECT * FROM products ORDER BY sort, id').all().map(r => ({ ...r, items: r.items ? JSON.parse(r.items) : null, active: !!r.active }));
+async function allProducts() {
+  const rows = await sql`SELECT * FROM products ORDER BY sort, id`;
+  return rows.map(r => ({ ...r, items: r.items ? JSON.parse(r.items) : null, active: !!r.active }));
 }
-function catalog() {
-  const list = allProducts();
+async function catalog() {
+  const list = await allProducts();
   const byId = Object.fromEntries(list.map(p => [p.id, p]));
   list.forEach(p => { if (p.kind === 'set') p.available = Math.min(...p.items.map(i => (byId[i] ? byId[i].stock : 0))); else p.available = p.stock; });
   return { list, byId };
 }
 
-function coupon(code) {
+async function coupon(code) {
   if (!code) return null;
-  const c = db.prepare('SELECT * FROM coupons WHERE code=? AND active=1').get(String(code).trim().toUpperCase());
+  const rows = await sql`SELECT * FROM coupons WHERE code=${String(code).trim().toUpperCase()} AND active=1`;
+  const c = rows[0];
   if (!c) return null;
   if (c.expires_at && new Date(c.expires_at) < new Date()) return null;
   return c;
 }
 
-/* Server-side price calculation (the browser total is never trusted) */
-function quote(cartIn, couponCode, pay) {
-  const { byId } = catalog();
+async function quote(cartIn, couponCode, pay) {
+  const { byId } = await catalog();
   if (!Array.isArray(cartIn) || !cartIn.length) throw httpErr(400, 'Your bag is empty.');
   if (cartIn.length > 20) throw httpErr(400, 'Too many lines in the bag.');
   const lines = [];
@@ -46,12 +47,11 @@ function quote(cartIn, couponCode, pay) {
   for (const [k, v] of Object.entries(units)) {
     if (!byId[k] || byId[k].stock < v) throw httpErr(409, `Sorry, ${byId[k] ? byId[k].name : k} is out of stock for this quantity.`);
   }
-  const cfg = CFG();
-  const c = coupon(couponCode);
+  const c = await coupon(couponCode);
   const sub = lines.reduce((s, l) => s + l.line, 0);
 
-  /* auto-apply best set price when individual products in the cart match a bundle */
-  const allSets = allProducts().filter(p => p.kind === 'set' && p.active);
+  /* auto-apply best set price */
+  const allSets = (await allProducts()).filter(p => p.kind === 'set' && p.active);
   let routineSaving = 0, routineLabel = '';
   const indivIds = lines.filter(l => { const p = byId[l.id]; return p && p.kind !== 'set'; }).map(l => l.id);
   allSets.forEach(s => {
@@ -64,55 +64,59 @@ function quote(cartIn, couponCode, pay) {
   const discount = c ? round2(sub * c.percent / 100) : 0;
   const after = sub - routineSaving - discount;
   const isCod = pay === 'cod';
-  const prepaid = !isCod ? round2(after * cfg.prepaidPct / 100) : 0;
+  const prepaid = !isCod ? round2(after * CFG().prepaidPct / 100) : 0;
   const shipping = 0;
   const total = Math.round(after - prepaid + shipping);
   return { lines, units, subtotal: sub, routine_saving: routineSaving, routine_label: routineLabel, discount, coupon: c ? c.code : null, prepaid_discount: prepaid, shipping, total };
 }
 
-function deductStock(orderId) {
-  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+async function deductStock(orderId) {
+  const rows = await sql`SELECT * FROM orders WHERE id=${orderId}`;
+  const o = rows[0];
   if (!o || o.stock_deducted) return;
-  const { byId } = catalog();
+  const { byId } = await catalog();
   const units = {};
   JSON.parse(o.items).forEach(l => { const p = byId[l.id]; (p && p.kind === 'set' ? p.items : [l.id]).forEach(i => { units[i] = (units[i] || 0) + l.q; }); });
-  const upd = db.prepare('UPDATE products SET stock = MAX(0, stock - ?), updated_at=datetime(\'now\') WHERE id=?');
-  const mv = db.prepare('INSERT INTO stock_moves (product_id,qty,reason) VALUES (?,?,?)');
-  db.transaction(() => {
-    Object.entries(units).forEach(([k, v]) => { upd.run(v, k); mv.run(k, -v, 'Order ' + orderId); });
-    db.prepare('UPDATE orders SET stock_deducted=1 WHERE id=?').run(orderId);
-  })();
-}
-function restoreStock(orderId, why) {
-  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
-  if (!o || !o.stock_deducted) return;
-  const { byId } = catalog();
-  const units = {};
-  JSON.parse(o.items).forEach(l => { const p = byId[l.id]; (p && p.kind === 'set' ? p.items : [l.id]).forEach(i => { units[i] = (units[i] || 0) + l.q; }); });
-  db.transaction(() => {
-    Object.entries(units).forEach(([k, v]) => { db.prepare('UPDATE products SET stock = stock + ? WHERE id=?').run(v, k); db.prepare('INSERT INTO stock_moves (product_id,qty,reason) VALUES (?,?,?)').run(k, v, why || ('Cancelled ' + orderId)); });
-    db.prepare('UPDATE orders SET stock_deducted=0 WHERE id=?').run(orderId);
-  })();
+  for (const [k, v] of Object.entries(units)) {
+    await sql`UPDATE products SET stock=GREATEST(0, stock-${v}), updated_at=(NOW() AT TIME ZONE 'UTC')::TEXT WHERE id=${k}`;
+    await sql`INSERT INTO stock_moves (product_id,qty,reason) VALUES (${k},${-v},${'Order ' + orderId})`;
+  }
+  await sql`UPDATE orders SET stock_deducted=1 WHERE id=${orderId}`;
 }
 
-function nextOrderId() {
-  const r = db.prepare("SELECT id FROM orders ORDER BY CAST(substr(id,3) AS INTEGER) DESC LIMIT 1").get();
-  const n = r ? parseInt(r.id.slice(2), 10) + 1 : 1001;
+async function restoreStock(orderId, why) {
+  const rows = await sql`SELECT * FROM orders WHERE id=${orderId}`;
+  const o = rows[0];
+  if (!o || !o.stock_deducted) return;
+  const { byId } = await catalog();
+  const units = {};
+  JSON.parse(o.items).forEach(l => { const p = byId[l.id]; (p && p.kind === 'set' ? p.items : [l.id]).forEach(i => { units[i] = (units[i] || 0) + l.q; }); });
+  for (const [k, v] of Object.entries(units)) {
+    await sql`UPDATE products SET stock=stock+${v} WHERE id=${k}`;
+    await sql`INSERT INTO stock_moves (product_id,qty,reason) VALUES (${k},${v},${why || ('Cancelled ' + orderId)})`;
+  }
+  await sql`UPDATE orders SET stock_deducted=0 WHERE id=${orderId}`;
+}
+
+async function nextOrderId() {
+  const rows = await sql`SELECT id FROM orders ORDER BY SUBSTRING(id FROM 3)::integer DESC LIMIT 1`;
+  const n = rows.length ? parseInt(rows[0].id.slice(2), 10) + 1 : 1001;
   return 'RY' + n;
 }
-function addEvent(orderId, status, note) {
-  db.prepare('INSERT INTO order_events (order_id,status,note) VALUES (?,?,?)').run(orderId, status, note || null);
+
+async function addEvent(orderId, status, note) {
+  await sql`INSERT INTO order_events (order_id,status,note) VALUES (${orderId},${status},${note || null})`;
 }
 
 const round2 = n => Math.round(n * 100) / 100;
 function httpErr(status, msg) { const e = new Error(msg); e.status = status; return e; }
 
-/* ---------- custom products (added from admin) ---------- */
+/* custom products */
 const CAT_LABEL = { cleanser: 'Cleanser', serum: 'Serum', moisturiser: 'Moisturiser', other: 'Essential' };
 const pslug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 const sArr = (v, n = 8) => (Array.isArray(v) ? v : String(v || '').split('\n')).map(x => String(x || '').trim()).filter(Boolean).slice(0, n);
 
-function addProduct(b) {
+async function addProduct(b) {
   b = b || {};
   const name = String(b.name || '').trim().slice(0, 80);
   if (name.length < 2) throw httpErr(400, 'Enter the product name.');
@@ -123,7 +127,12 @@ function addProduct(b) {
   const cat = ['cleanser', 'serum', 'moisturiser', 'other'].includes(b.cat) ? b.cat : 'other';
   const stock = Math.max(0, Math.round(Number(b.stock) || 0));
   let id = pslug(b.id || name) || ('product-' + Date.now().toString(36));
-  if (db.prepare('SELECT 1 FROM products WHERE id=?').get(id)) { let i = 2; while (db.prepare('SELECT 1 FROM products WHERE id=?').get(id + '-' + i)) i++; id = id + '-' + i; }
+  const existing = await sql`SELECT 1 FROM products WHERE id=${id}`;
+  if (existing.length) {
+    let i = 2;
+    while ((await sql`SELECT 1 FROM products WHERE id=${id + '-' + i}`).length) i++;
+    id = id + '-' + i;
+  }
   const imgs = sArr(b.imgs, 4).filter(s => /^\/media\/[a-f0-9]{20}\.(jpg|png|webp)$/.test(s));
   const content = {
     badge: String(b.badge || CAT_LABEL[cat]).trim().slice(0, 40),
@@ -134,23 +143,24 @@ function addProduct(b) {
     use: String(b.use || '').trim().slice(0, 2000),
     suit: String(b.suit || '').trim().slice(0, 1000),
     care: String(b.care || '').trim().slice(0, 1000),
-    ben: sArr(b.ben, 6),
-    claims: sArr(b.claims, 6),
+    ben: sArr(b.ben, 6), claims: sArr(b.claims, 6),
     key: Array.isArray(b.key) ? b.key.slice(0, 8).map(k => ({ n: String(k.n || '').slice(0, 60), p: String(k.p || '').slice(0, 16), r: String(k.r || '').slice(0, 300) })) : [],
     imgs
   };
   const sku = String(b.sku || ('RY-' + id.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10))).slice(0, 30);
-  const maxSort = db.prepare('SELECT MAX(sort) m FROM products').get().m || 0;
-  db.prepare(`INSERT INTO products (id,kind,name,sku,price,mrp,size,stock,reorder_level,active,sort,route,cat,content,custom)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`).run(id, 'product', name, sku, price, mrp, size, stock, 30, b.active === false ? 0 : 1, maxSort + 1, 'p-' + id, cat, JSON.stringify(content));
+  const maxSortRows = await sql`SELECT MAX(sort) m FROM products`;
+  const maxSort = maxSortRows[0].m || 0;
+  await sql`INSERT INTO products (id,kind,name,sku,price,mrp,size,stock,reorder_level,active,sort,route,cat,content,custom)
+    VALUES (${id},'product',${name},${sku},${price},${mrp},${size},${stock},30,${b.active === false ? 0 : 1},${maxSort + 1},${'p-' + id},${cat},${JSON.stringify(content)},1)`;
   return { id, route: 'p-' + id };
 }
 
-function customRows() { return db.prepare("SELECT * FROM products WHERE custom=1 AND active=1 ORDER BY sort, id").all(); }
+async function customRows() {
+  return await sql`SELECT * FROM products WHERE custom=1 AND active=1 ORDER BY sort, id`;
+}
 
-/* shaped for the storefront: window.RIANYA_CUSTOM + window.RIANYA_CUSTOM_CONTENT */
-function customForStore() {
-  const rows = customRows();
+async function customForStore() {
+  const rows = await customRows();
   const products = [], content = {};
   rows.forEach(r => {
     let c = {}; try { c = JSON.parse(r.content || '{}'); } catch (e) { }
@@ -171,7 +181,9 @@ function customForStore() {
   return { products, content };
 }
 
-/* route map entries for SEO / clean URLs */
-function customRoutes() { return customRows().map(r => ({ r: r.route || ('p-' + r.id), p: '/products/' + r.id, product: r.id })); }
+async function customRoutes() {
+  const rows = await customRows();
+  return rows.map(r => ({ r: r.route || ('p-' + r.id), p: '/products/' + r.id, product: r.id }));
+}
 
 module.exports = { CFG, catalog, allProducts, coupon, quote, deductStock, restoreStock, nextOrderId, addEvent, httpErr, addProduct, customForStore, customRoutes };

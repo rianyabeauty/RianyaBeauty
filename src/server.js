@@ -7,9 +7,9 @@ const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const { ensureAdmin } = require('./auth');
+const { ensureReady } = require('./db');
 const CF = require('./cashfree');
 
-ensureAdmin();
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
@@ -59,7 +59,7 @@ app.use('/admin', express.static(path.join(__dirname, '..', 'public', 'admin')))
 const siteDir = [path.join(__dirname, '..', 'public', 'site'), path.join(__dirname, '..', '..', 'rianya-frontend')].find(d => fs.existsSync(path.join(d, 'index.html')));
 if (siteDir) {
   const SEO = require('./seo');
-  app.get('/meta-catalog.csv', (req, res) => { try { res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=900' }).send(require('./meta').catalogCSV()); } catch (e) { console.error('catalog', e.message); res.status(500).send('error'); } });
+  app.get('/meta-catalog.csv', async (req, res) => { try { res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=900' }).send(await require('./meta').catalogCSV()); } catch (e) { console.error('catalog', e.message); res.status(500).send('error'); } });
   app.get('/sitemap.xml', (req, res) => res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(SEO.sitemap()));
   app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(SEO.robots()));
   app.use(SEO.middleware(siteDir));
@@ -75,11 +75,17 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = Number(process.env.PORT) || 4000;
-app.listen(PORT, () => {
-  try { require('./whatsapp').start(); } catch (e) { console.error('WhatsApp scheduler not started:', e.message); }
-  try { require('./delhivery').start(); } catch (e) { console.error('Delhivery tracking not started:', e.message); }
-  console.log(`\n  RIANYA backend chal raha hai:  http://localhost:${PORT}`);
-  console.log(`  Admin panel:                   http://localhost:${PORT}/admin`);
-  if (siteDir) console.log(`  Website:                       http://localhost:${PORT}/   (${siteDir})`);
-  console.log(`  Payments: ${CF.isMock() ? 'DEMO mode (PAYMENT_MOCK=true, no real money)' : CF.configured() ? 'Cashfree ' + CF.mode() : 'Cashfree keys missing (.env) - only COD will work'}\n`);
-});
+
+async function start() {
+  await ensureReady();
+  await ensureAdmin();
+  app.listen(PORT, () => {
+    try { require('./whatsapp').start(); } catch (e) { console.error('WhatsApp scheduler not started:', e.message); }
+    try { require('./delhivery').start(); } catch (e) { console.error('Delhivery tracking not started:', e.message); }
+    console.log(`\n  RIANYA backend chal raha hai:  http://localhost:${PORT}`);
+    console.log(`  Admin panel:                   http://localhost:${PORT}/admin`);
+    if (siteDir) console.log(`  Website:                       http://localhost:${PORT}/   (${siteDir})`);
+    console.log(`  Payments: ${CF.isMock() ? 'DEMO mode (PAYMENT_MOCK=true, no real money)' : CF.configured() ? 'Cashfree ' + CF.mode() : 'Cashfree keys missing (.env) - only COD will work'}\n`);
+  });
+}
+start().catch(e => { console.error('Startup failed:', e); process.exit(1); });

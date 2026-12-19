@@ -1,41 +1,34 @@
 'use strict';
-/* Meta (Facebook & Instagram) ads:
-   - Conversions API: the server tells Meta about every confirmed order ("Purchase"), with the same
-     event ID the browser pixel uses, so Meta counts each sale once even when the pixel is blocked.
-   - Product catalog feed for Meta Commerce Manager (catalog / Advantage+ ads).
-   Pixel ID is set in admin (Website content); the Conversions API token only in Hostinger (META_CAPI_TOKEN). */
 const crypto = require('crypto');
-const { db } = require('./db');
-
-db.exec(`CREATE TABLE IF NOT EXISTS meta_events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  at TEXT NOT NULL DEFAULT (datetime('now')),
-  order_id TEXT, event TEXT NOT NULL, ok INTEGER NOT NULL, info TEXT
-)`);
-try { db.exec('ALTER TABLE orders ADD COLUMN meta_ctx TEXT'); } catch (e) { }
+const { sql } = require('./db');
 
 const SITE = () => String(process.env.FRONTEND_URL || 'https://rianya.in').replace(/\/$/, '');
 const API_V = 'v21.0';
-function ct(k) { try { const C = require('./content'), o = C.overrides(); return o[k] != null && o[k] !== '' ? o[k] : (C.SCHEMA.fields[k] || {}).d; } catch (e) { return ''; } }
-const pixelId = () => { const v = String(ct('meta.pixel') || '').replace(/\D/g, ''); return /^\d{10,20}$/.test(v) ? v : ''; };
-const token = () => String(process.env.META_CAPI_TOKEN || '').trim();
-const ready = () => !!(pixelId() && token());
-const h = v => { v = String(v == null ? '' : v).trim().toLowerCase(); return v ? crypto.createHash('sha256').update(v).digest('hex') : undefined; };
-const log = (order, event, ok, info) => { try { db.prepare('INSERT INTO meta_events (order_id,event,ok,info) VALUES (?,?,?,?)').run(order || null, event, ok ? 1 : 0, String(info || '').slice(0, 400)); } catch (e) { } };
 
-/* remember the browser details Meta uses for matching (taken when the order is placed) */
+async function ct(k) {
+  try { const C = require('./content'); const o = await C.overrides(); return o[k] != null && o[k] !== '' ? o[k] : (C.SCHEMA.fields[k] || {}).d; } catch (e) { return ''; }
+}
+const pixelId = async () => { const v = String(await ct('meta.pixel') || '').replace(/\D/g, ''); return /^\d{10,20}$/.test(v) ? v : ''; };
+const token = () => String(process.env.META_CAPI_TOKEN || '').trim();
+const ready = async () => !!(await pixelId() && token());
+const h = v => { v = String(v == null ? '' : v).trim().toLowerCase(); return v ? crypto.createHash('sha256').update(v).digest('hex') : undefined; };
+const log = async (order, event, ok, info) => {
+  try { await sql`INSERT INTO meta_events (order_id,event,ok,info) VALUES (${order || null},${event},${ok ? 1 : 0},${String(info || '').slice(0, 400)})`; } catch (e) { }
+};
+
 function cookie(req, name) { const m = String(req.headers.cookie || '').match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)')); return m ? decodeURIComponent(m[1]) : ''; }
-function saveContext(orderId, req) {
+async function saveContext(orderId, req) {
   try {
     const ctx = { ip: String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim(), ua: String(req.headers['user-agent'] || '').slice(0, 400), fbp: cookie(req, '_fbp'), fbc: cookie(req, '_fbc'), url: String(req.headers.referer || '').slice(0, 300) };
-    db.prepare('UPDATE orders SET meta_ctx=? WHERE id=?').run(JSON.stringify(ctx), orderId);
+    await sql`UPDATE orders SET meta_ctx=${JSON.stringify(ctx)} WHERE id=${orderId}`;
   } catch (e) { }
 }
 
 async function send(events, testCode) {
+  const pid = await pixelId();
   const body = { data: events, access_token: token() };
   if (testCode || process.env.META_TEST_CODE) body.test_event_code = testCode || process.env.META_TEST_CODE;
-  const r = await fetch(`${(process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, '')}/${API_V}/${pixelId()}/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+  const r = await fetch(`${(process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, '')}/${API_V}/${pid}/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((d.error && (d.error.error_user_msg || d.error.message)) || 'Meta replied ' + r.status);
   return d;
@@ -60,40 +53,43 @@ function purchaseEvent(o) {
   };
 }
 
-/* called when an order is confirmed (COD placed, or online payment received); never throws */
 async function purchase(orderId) {
   try {
-    if (!ready()) return;
-    if (db.prepare("SELECT 1 FROM meta_events WHERE order_id=? AND event='Purchase' AND ok=1").get(orderId)) return;
-    const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId); if (!o) return;
+    if (!await ready()) return;
+    const existing = await sql`SELECT 1 FROM meta_events WHERE order_id=${orderId} AND event='Purchase' AND ok=1`;
+    if (existing.length) return;
+    const rows = await sql`SELECT * FROM orders WHERE id=${orderId}`;
+    const o = rows[0]; if (!o) return;
     const d = await send([purchaseEvent(o)]);
-    log(o.id, 'Purchase', true, 'Received by Meta' + (d.events_received ? ` (${d.events_received})` : ''));
-  } catch (e) { log(orderId, 'Purchase', false, e.message); }
+    await log(o.id, 'Purchase', true, 'Received by Meta' + (d.events_received ? ` (${d.events_received})` : ''));
+  } catch (e) { await log(orderId, 'Purchase', false, e.message); }
 }
 const queuePurchase = id => setImmediate(() => { purchase(id).catch(() => { }); });
 
-/* admin: send one test event that shows in Events Manager → Test events */
 async function test(testCode) {
-  if (!pixelId()) throw Object.assign(new Error('Add your Meta Pixel ID first (Website content → Meta ads).'), { status: 400 });
-  if (!token()) throw Object.assign(new Error('Add META_CAPI_TOKEN in Hostinger → Environment variables first.'), { status: 400 });
+  const pid = await pixelId();
+  if (!pid) throw Object.assign(new Error('Add your Meta Pixel ID first (Website content → Meta ads).'), { status: 400 });
+  if (!token()) throw Object.assign(new Error('Add META_CAPI_TOKEN in environment variables first.'), { status: 400 });
   const ev = { event_name: 'PageView', event_time: Math.floor(Date.now() / 1000), event_id: 'test_' + Date.now(), action_source: 'website', event_source_url: SITE() + '/', user_data: { country: [h('in')], client_user_agent: 'RIANYA server test' } };
-  try { const d = await send([ev], String(testCode || '').trim() || undefined); log(null, 'Test', true, 'Received by Meta' + (d.events_received ? ` (${d.events_received})` : '')); return { ok: true }; }
-  catch (e) { log(null, 'Test', false, e.message); throw Object.assign(new Error('Meta: ' + e.message), { status: 400 }); }
+  try { const d = await send([ev], String(testCode || '').trim() || undefined); await log(null, 'Test', true, 'Received by Meta' + (d.events_received ? ` (${d.events_received})` : '')); return { ok: true }; }
+  catch (e) { await log(null, 'Test', false, e.message); throw Object.assign(new Error('Meta: ' + e.message), { status: 400 }); }
 }
 
-function status() {
-  return { pixel: pixelId(), token: !!token(), testMode: !!process.env.META_TEST_CODE, dv: !!String(ct('meta.dv') || '').trim(), feed: SITE() + '/meta-catalog.csv',
-    log: db.prepare('SELECT * FROM meta_events ORDER BY id DESC LIMIT 20').all(),
-    sent30: db.prepare("SELECT COUNT(*) n FROM meta_events WHERE ok=1 AND event='Purchase' AND at >= datetime('now','-30 days')").get().n };
+async function status() {
+  const pid = await pixelId();
+  const rows = await sql`SELECT * FROM meta_events ORDER BY id DESC LIMIT 20`;
+  const cnt = await sql`SELECT COUNT(*) n FROM meta_events WHERE ok=1 AND event='Purchase' AND at >= (NOW() - INTERVAL '30 days')::TEXT`;
+  return { pixel: pid, token: !!token(), testMode: !!process.env.META_TEST_CODE, feed: SITE() + '/meta-catalog.csv', log: rows, sent30: parseInt(cnt[0].n) };
 }
 
-/* product catalog feed (CSV) for Meta Commerce Manager */
-function catalogCSV() {
+async function catalogCSV() {
   const S = require('./store'), SEO = require('./seo');
-  const routes = SEO.routeMap(), list = S.catalog().list.filter(p => p.active !== false);
+  const routes = SEO.routeMap();
+  const { list } = await S.catalog();
+  const active = list.filter(p => p.active !== false);
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""').replace(/\s+/g, ' ').trim() + '"';
   const rows = [['id', 'title', 'description', 'availability', 'condition', 'price', 'sale_price', 'link', 'image_link', 'brand', 'google_product_category', 'item_group_id'].join(',')];
-  list.forEach(p => {
+  active.forEach(p => {
     const r = routes.find(x => x.product === p.id || x.set === p.id); if (!r) return;
     const m = SEO.meta(r);
     const mrp = Number(p.mrp) > Number(p.price) ? Number(p.mrp) : Number(p.price);

@@ -4,57 +4,68 @@
    All money values are in INR. Prices on the store are GST-inclusive.
    Dates from the admin are IST calendar dates (YYYY-MM-DD).
    ===================================================================== */
-const { db, getSetting, setSetting } = require('./db');
+const { sql, getSetting, setSetting } = require('./db');
 const S = require('./store');
 
 /* ---------- schema additions (safe to run on every start) ---------- */
-const cols = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
-if (!cols('products').includes('cost')) db.exec('ALTER TABLE products ADD COLUMN cost REAL DEFAULT 0');
-if (!cols('orders').includes('state')) db.exec('ALTER TABLE orders ADD COLUMN state TEXT');
-db.exec(`
-CREATE TABLE IF NOT EXISTS events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  at TEXT NOT NULL DEFAULT (datetime('now')),
+// PRAGMA table_info not needed for Postgres – migrations handled externally
+(async () => {
+  try {
+    await sql`CREATE TABLE IF NOT EXISTS events (
+  id SERIAL PRIMARY KEY,
+  at TEXT NOT NULL DEFAULT ((NOW() AT TIME ZONE 'UTC')::TEXT),
   sid TEXT NOT NULL,
   type TEXT NOT NULL,
   product TEXT,
   path TEXT,
   ref TEXT,
   utm_source TEXT, utm_medium TEXT, utm_campaign TEXT,
-  device TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_events_at ON events(at);
-CREATE INDEX IF NOT EXISTS idx_events_sid ON events(sid);
-CREATE TABLE IF NOT EXISTS expenses (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device TEXT,
+  ip TEXT,
+  country TEXT,
+  city TEXT
+)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_events_at ON events(at)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_events_sid ON events(sid)`;
+    await sql`CREATE TABLE IF NOT EXISTS expenses (
+  id SERIAL PRIMARY KEY,
   day TEXT NOT NULL,
   category TEXT NOT NULL,
   amount REAL NOT NULL,
   note TEXT,
   paid_via TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_expenses_day ON expenses(day);
-CREATE TABLE IF NOT EXISTS wa_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT ((NOW() AT TIME ZONE 'UTC')::TEXT)
+)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_expenses_day ON expenses(day)`;
+    await sql`CREATE TABLE IF NOT EXISTS wa_log (
+  id SERIAL PRIMARY KEY,
+  at TEXT NOT NULL DEFAULT ((NOW() AT TIME ZONE 'UTC')::TEXT),
   day TEXT, recipient TEXT, ok INTEGER, info TEXT
-);
-`);
+)`;
+    await sql`CREATE TABLE IF NOT EXISTS geo (
+  ip TEXT PRIMARY KEY,
+  country TEXT,
+  region TEXT,
+  city TEXT
+)`;
+    await sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS cost REAL DEFAULT 0`;
+    await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS state TEXT`;
+  } catch (e) { /* ignore */ }
+})();
 
 /* ---------- business settings used by reports ---------- */
 const DEF = {
   gst_rate: '18', hsn: '3304', home_state: 'Gujarat', gstin: '24ABOFR7535E1ZZ',
   ship_cost: '60', gateway_pct: '2', cod_cost: '35', rto_cost: '90'
 };
-const cfg = () => {
+const cfg = async () => {
   const o = {};
-  for (const k of Object.keys(DEF)) { const v = getSetting('r_' + k); o[k] = v == null ? DEF[k] : v; }
+  for (const k of Object.keys(DEF)) { const v = await getSetting('r_' + k); o[k] = v == null ? DEF[k] : v; }
   ['gst_rate', 'ship_cost', 'gateway_pct', 'cod_cost', 'rto_cost'].forEach(k => { o[k] = Number(o[k]) || 0; });
   return o;
 };
-const saveCfg = b => {
-  for (const k of Object.keys(DEF)) if (b[k] !== undefined) setSetting('r_' + k, String(b[k]).slice(0, 60));
+const saveCfg = async b => {
+  for (const k of Object.keys(DEF)) if (b[k] !== undefined) await setSetting('r_' + k, String(b[k]).slice(0, 60));
   return cfg();
 };
 
@@ -88,23 +99,23 @@ function range(q) {
   return { from, to, n, cmp };
 }
 /* stored created_at is UTC "YYYY-MM-DD HH:MM:SS"; IST day = +5:30 */
-const istDay = "date(created_at,'+330 minutes')";
-const inRange = `${istDay} BETWEEN ? AND ?`;
+const istDay = "(created_at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date";
+const inRange = `${istDay} BETWEEN $1 AND $2`;
 
 /* ---------- order classification ---------- */
 const VALID = "status NOT IN ('pending_payment','payment_failed')";
 const REVERSED = ['cancelled', 'returned', 'rto'];
 const round = n => Math.round(n * 100) / 100;
 
-function ordersIn(from, to) {
-  return db.prepare(`SELECT * FROM orders WHERE ${VALID} AND ${inRange} ORDER BY created_at`).all(from, to)
-    .map(o => ({ ...o, items: JSON.parse(o.items), state: o.state || stateOf(o.pincode), day: ymd(new Date(o.created_at.replace(' ', 'T') + 'Z')) }));
+async function ordersIn(from, to) {
+  const rows = await sql.unsafe(`SELECT * FROM orders WHERE ${VALID} AND ${istDay} BETWEEN $1 AND $2 ORDER BY created_at`, [from, to]);
+  return rows.map(o => ({ ...o, items: JSON.parse(o.items), state: o.state || stateOf(o.pincode), day: ymd(new Date(o.created_at.replace(' ', 'T') + 'Z')) }));
 }
-const allValidOrders = () => db.prepare(`SELECT id, created_at, customer_phone, customer_name, total, status, pay_method, city, pincode FROM orders WHERE ${VALID} ORDER BY created_at`).all();
+const allValidOrders = async () => await sql.unsafe(`SELECT id, created_at, customer_phone, customer_name, total, status, pay_method, city, pincode FROM orders WHERE ${VALID} ORDER BY created_at`, []);
 
 /* Shopify-style sales breakdown, adapted for India (GST-inclusive prices, COD fee) */
-function breakdown(list) {
-  const c = cfg();
+async function breakdown(list) {
+  const c = await cfg();
   let gross = 0, coupon = 0, prepaid = 0, reversals = 0, shipping = 0, codFees = 0, units = 0, orders = 0, revOrders = 0, total = 0;
   for (const o of list) {
     orders++;
@@ -123,8 +134,8 @@ function breakdown(list) {
     shipping: round(shipping), codFees: round(codFees), total: round(total), gst: round(gst), exGst: round(total - gst), orders, units, revOrders };
 }
 
-function kpis(list, allOrders, to) {
-  const b = breakdown(list);
+async function kpis(list, allOrders, to) {
+  const b = await breakdown(list);
   const kept = list.filter(o => !REVERSED.includes(o.status));
   const cod = list.filter(o => o.pay_method === 'cod');
   const shipped = list.filter(o => ['shipped', 'out_for_delivery', 'delivered', 'returned', 'rto'].includes(o.status));
@@ -203,14 +214,18 @@ function byState(list) {
 }
 
 /* ---------- traffic & funnel from storefront events ---------- */
-function funnel(from, to) {
-  const sessions = db.prepare(`SELECT COUNT(DISTINCT sid) n FROM events WHERE date(at,'+330 minutes') BETWEEN ? AND ?`).get(from, to).n;
-  const step = t => db.prepare(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type=? AND date(at,'+330 minutes') BETWEEN ? AND ?`).get(t, from, to).n;
-  const cart = step('add_to_cart'), checkout = step('begin_checkout'), purchased = step('purchase');
+async function funnel(from, to) {
+  const sessRow = await sql.unsafe(`SELECT COUNT(DISTINCT sid) n FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2`, [from, to]);
+  const sessions = sessRow[0].n;
+  const step = async t => {
+    const r = await sql.unsafe(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type=$1 AND (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2 AND $3`, [t, from, to]);
+    return r[0].n;
+  };
+  const cart = await step('add_to_cart'), checkout = await step('begin_checkout'), purchased = await step('purchase');
   return { sessions, cart, checkout, purchased };
 }
-function traffic(from, to) {
-  const rows = db.prepare(`SELECT sid, MIN(at) first, ref, utm_source, utm_medium, device, MAX(type='purchase') bought FROM events WHERE date(at,'+330 minutes') BETWEEN ? AND ? GROUP BY sid`).all(from, to);
+async function traffic(from, to) {
+  const rows = await sql.unsafe(`SELECT sid, MIN(at) first, ref, utm_source, utm_medium, device, MAX(CASE WHEN type='purchase' THEN 1 ELSE 0 END) bought FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY sid, ref, utm_source, utm_medium, device`, [from, to]);
   const src = r => {
     const u = (r.utm_source || '').toLowerCase(), f = (r.ref || '').toLowerCase();
     if (/insta/.test(u + f)) return 'Instagram';
@@ -241,90 +256,107 @@ function srcOf(r) {
 }
 
 /* ---------- live tracking (for admin, refreshes every few seconds) ---------- */
-function live() {
-  const g = (sql, ...a) => db.prepare(sql).get(...a).n;
-  const td = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); // today in IST
-  const W = "date(at,'+330 minutes')=?";
-  const online = g("SELECT COUNT(DISTINCT sid) n FROM events WHERE at>=datetime('now','-5 minutes')");
-  const online15 = g("SELECT COUNT(DISTINCT sid) n FROM events WHERE at>=datetime('now','-15 minutes')");
-  const today = {
-    visits: g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE ${W}`, td),
-    views: g(`SELECT COUNT(*) n FROM events WHERE type='page_view' AND ${W}`, td),
-    products: g(`SELECT COUNT(*) n FROM events WHERE type='product_view' AND ${W}`, td),
-    carts: g(`SELECT COUNT(*) n FROM events WHERE type='add_to_cart' AND ${W}`, td),
-    cartSessions: g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type='add_to_cart' AND ${W}`, td),
-    removed: g(`SELECT COUNT(*) n FROM events WHERE type='remove_from_cart' AND ${W}`, td),
-    checkouts: g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type='begin_checkout' AND ${W}`, td),
-    purchases: g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type='purchase' AND ${W}`, td)
+async function live() {
+  const g = async (q, ...a) => {
+    const r = await sql.unsafe(q, a);
+    return Number(r[0].n);
   };
-  const rows = db.prepare(`SELECT sid, ref, utm_source us, utm_medium um,
-      MAX(type='add_to_cart') cart, MAX(type='remove_from_cart') rm, MAX(type='purchase') bought
-      FROM events WHERE ${W} GROUP BY sid`).all(td);
+  const td = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); // today in IST
+  const W = "(at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date=$1";
+  const online = await g("SELECT COUNT(DISTINCT sid) n FROM events WHERE at >= NOW() - INTERVAL '5 minutes'");
+  const online15 = await g("SELECT COUNT(DISTINCT sid) n FROM events WHERE at >= NOW() - INTERVAL '15 minutes'");
+  const today = {
+    visits: await g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE ${W}`, td),
+    views: await g(`SELECT COUNT(*) n FROM events WHERE type='page_view' AND ${W}`, td),
+    products: await g(`SELECT COUNT(*) n FROM events WHERE type='product_view' AND ${W}`, td),
+    carts: await g(`SELECT COUNT(*) n FROM events WHERE type='add_to_cart' AND ${W}`, td),
+    cartSessions: await g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type='add_to_cart' AND ${W}`, td),
+    removed: await g(`SELECT COUNT(*) n FROM events WHERE type='remove_from_cart' AND ${W}`, td),
+    checkouts: await g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type='begin_checkout' AND ${W}`, td),
+    purchases: await g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type='purchase' AND ${W}`, td)
+  };
+  const rows = await sql.unsafe(`SELECT sid, ref, utm_source us, utm_medium um,
+      MAX(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) cart,
+      MAX(CASE WHEN type='remove_from_cart' THEN 1 ELSE 0 END) rm,
+      MAX(CASE WHEN type='purchase' THEN 1 ELSE 0 END) bought
+      FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date=$1 GROUP BY sid, ref, utm_source, utm_medium`, [td]);
   const m = {};
   rows.forEach(r => { const k = srcOf({ utm_source: r.us, utm_medium: r.um, ref: r.ref }); const x = m[k] || (m[k] = { source: k, visits: 0, carts: 0, removed: 0, orders: 0 }); x.visits++; if (r.cart) x.carts++; if (r.rm) x.removed++; if (r.bought) x.orders++; });
   const sources = Object.values(m).sort((a, b) => b.visits - a.visits);
-  const locations = db.prepare(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits,
-      SUM(type='add_to_cart') carts, SUM(type='purchase') orders FROM events WHERE ${W} GROUP BY country ORDER BY visits DESC LIMIT 10`).all(td);
-  const cities = db.prepare(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits
-      FROM events WHERE ${W} AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`).all(td);
-  const PN = Object.fromEntries(db.prepare('SELECT id, name FROM products').all().map(p => [p.id, p.name]));
-  const feed = db.prepare(`SELECT type, product, path, ref, utm_source us, utm_medium um, device, at, country, city, substr(sid,1,4) sid
-      FROM events ORDER BY id DESC LIMIT 40`).all().map(e => ({
-        type: e.type, product: e.product, pname: e.product ? (PN[e.product] || e.product) : '', path: e.path, device: e.device, at: e.at, sid: e.sid,
-        place: [e.city, e.country].filter(Boolean).join(', '),
-        source: srcOf({ utm_source: e.us, utm_medium: e.um, ref: e.ref })
-      }));
+  const locations = await sql.unsafe(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits,
+      SUM(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) carts,
+      SUM(CASE WHEN type='purchase' THEN 1 ELSE 0 END) orders
+      FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date=$1 GROUP BY country ORDER BY visits DESC LIMIT 10`, [td]);
+  const cities = await sql.unsafe(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits
+      FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date=$1 AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`, [td]);
+  const pnRows = await sql.unsafe('SELECT id, name FROM products', []);
+  const PN = Object.fromEntries(pnRows.map(p => [p.id, p.name]));
+  const feedRows = await sql.unsafe(`SELECT type, product, path, ref, utm_source us, utm_medium um, device, at, country, city, substr(sid,1,4) sid
+      FROM events ORDER BY id DESC LIMIT 40`, []);
+  const feed = feedRows.map(e => ({
+    type: e.type, product: e.product, pname: e.product ? (PN[e.product] || e.product) : '', path: e.path, device: e.device, at: e.at, sid: e.sid,
+    place: [e.city, e.country].filter(Boolean).join(', '),
+    source: srcOf({ utm_source: e.us, utm_medium: e.um, ref: e.ref })
+  }));
   return { online, online15, today, sources, locations, cities, feed, at: new Date().toISOString() };
 }
 
 /* ---------- abandoned checkouts (contact captured, order not placed) ---------- */
-function abandoned() {
-  const PN = Object.fromEntries(db.prepare('SELECT id, name FROM products').all().map(p => [p.id, p.name]));
-  return db.prepare("SELECT id, sid, name, phone, email, address, city, pincode, items, total, created_at, updated_at FROM draft_checkouts WHERE status='open' AND (phone IS NOT NULL AND phone!='' OR email IS NOT NULL AND email!='') ORDER BY updated_at DESC LIMIT 200").all()
-    .map(r => { let items = []; try { items = JSON.parse(r.items || '[]'); } catch (e) { } return Object.assign({}, r, { items: items.map(i => ({ id: i.id, q: i.q, name: PN[i.id] || i.id })) }); });
+async function abandoned() {
+  const pnRows = await sql.unsafe('SELECT id, name FROM products', []);
+  const PN = Object.fromEntries(pnRows.map(p => [p.id, p.name]));
+  const rows = await sql.unsafe("SELECT id, sid, name, phone, email, address, city, pincode, items, total, created_at, updated_at FROM draft_checkouts WHERE status='open' AND (phone IS NOT NULL AND phone!='' OR email IS NOT NULL AND email!='') ORDER BY updated_at DESC LIMIT 200", []);
+  return rows.map(r => { let items = []; try { items = JSON.parse(r.items || '[]'); } catch (e) { } return Object.assign({}, r, { items: items.map(i => ({ id: i.id, q: i.q, name: PN[i.id] || i.id })) }); });
 }
-function dismissDraft(id) { try { db.prepare('DELETE FROM draft_checkouts WHERE id=?').run(id); } catch (e) { } return { ok: true }; }
+async function dismissDraft(id) { try { await sql.unsafe('DELETE FROM draft_checkouts WHERE id=$1', [id]); } catch (e) { } return { ok: true }; }
 
 /* ---------- overview (dashboard) ---------- */
-function overview(q) {
+async function overview(q) {
   const R = range(q), bucket = bucketOf(R.n);
-  const all = allValidOrders();
-  const cur = ordersIn(R.from, R.to);
-  const out = { range: R, bucket, kpi: kpis(cur, all, R.to), breakdown: breakdown(cur), series: series(cur, R.from, R.to, bucket),
-    products: byProduct(cur), payments: byPayment(cur), states: byState(cur).slice(0, 10), funnel: funnel(R.from, R.to), traffic: traffic(R.from, R.to),
-    visitorLocations: db.prepare(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits, SUM(type='add_to_cart') carts, SUM(type='purchase') orders FROM events WHERE date(at,'+330 minutes') BETWEEN ? AND ? GROUP BY country ORDER BY visits DESC LIMIT 10`).all(R.from, R.to),
-    visitorCities: db.prepare(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits FROM events WHERE date(at,'+330 minutes') BETWEEN ? AND ? AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`).all(R.from, R.to) };
+  const all = await allValidOrders();
+  const cur = await ordersIn(R.from, R.to);
+  const out = { range: R, bucket, kpi: await kpis(cur, all, R.to), breakdown: await breakdown(cur), series: series(cur, R.from, R.to, bucket),
+    products: byProduct(cur), payments: byPayment(cur), states: byState(cur).slice(0, 10), funnel: await funnel(R.from, R.to), traffic: await traffic(R.from, R.to),
+    visitorLocations: await sql.unsafe(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits, SUM(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) carts, SUM(CASE WHEN type='purchase' THEN 1 ELSE 0 END) orders FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY country ORDER BY visits DESC LIMIT 10`, [R.from, R.to]),
+    visitorCities: await sql.unsafe(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`, [R.from, R.to]) };
   if (R.cmp) {
-    const prev = ordersIn(R.cmp.from, R.cmp.to);
-    out.prev = { kpi: kpis(prev, all, R.cmp.to), breakdown: breakdown(prev), series: series(prev, R.cmp.from, R.cmp.to, bucket), funnel: funnel(R.cmp.from, R.cmp.to) };
+    const prev = await ordersIn(R.cmp.from, R.cmp.to);
+    out.prev = { kpi: await kpis(prev, all, R.cmp.to), breakdown: await breakdown(prev), series: series(prev, R.cmp.from, R.cmp.to, bucket), funnel: await funnel(R.cmp.from, R.cmp.to) };
   }
   return out;
 }
 
 /* ---------- home: things that need attention now ---------- */
-function home() {
-  const one = (sql, ...a) => db.prepare(sql).get(...a);
+async function home() {
+  const one = async (q, ...a) => (await sql.unsafe(q, a))[0];
   const today = ymd(new Date());
-  const t = ordersIn(today, today), y = ordersIn(addDays(today, -1), addDays(today, -1));
-  const toPack = one("SELECT COUNT(*) n FROM orders WHERE status='confirmed'").n;
-  const codToPack = one("SELECT COUNT(*) n FROM orders WHERE status='confirmed' AND pay_method='cod'").n;
-  const packedLate = one("SELECT COUNT(*) n FROM orders WHERE status='packed' AND created_at < datetime('now','-24 hours')").n;
-  const packed = one("SELECT COUNT(*) n FROM orders WHERE status='packed'").n;
-  const inTransit = one("SELECT COUNT(*) n FROM orders WHERE status IN ('shipped','out_for_delivery')").n;
-  const stuck = one("SELECT COUNT(*) n FROM orders WHERE status IN ('shipped','out_for_delivery') AND created_at < datetime('now','-8 days')").n;
-  const abandoned = db.prepare("SELECT id, customer_name, customer_phone, total, created_at, status FROM orders WHERE status IN ('pending_payment','payment_failed') AND created_at > datetime('now','-3 days') ORDER BY created_at DESC LIMIT 20").all()
-    .filter(o => !db.prepare("SELECT 1 FROM orders WHERE customer_phone=? AND status NOT IN ('pending_payment','payment_failed') AND created_at >= ?").get(o.customer_phone, o.created_at));
-  const unread = one('SELECT COUNT(*) n FROM messages WHERE handled=0').n;
-  return { today: breakdown(t), yesterday: breakdown(y), toPack, codToPack, packed, packedLate, inTransit, stuck, abandoned, unread, low: inventory().filter(p => p.low).map(p => ({ id: p.id, name: p.name, stock: p.stock, days: p.daysCover })) };
+  const t = await ordersIn(today, today), y = await ordersIn(addDays(today, -1), addDays(today, -1));
+  const toPack = (await one("SELECT COUNT(*) n FROM orders WHERE status='confirmed'")).n;
+  const codToPack = (await one("SELECT COUNT(*) n FROM orders WHERE status='confirmed' AND pay_method='cod'")).n;
+  const packedLate = (await one("SELECT COUNT(*) n FROM orders WHERE status='packed' AND created_at < (NOW() - INTERVAL '8 hours')::TEXT")).n;
+  const packed = (await one("SELECT COUNT(*) n FROM orders WHERE status='packed'")).n;
+  const inTransit = (await one("SELECT COUNT(*) n FROM orders WHERE status IN ('shipped','out_for_delivery')")).n;
+  const stuck = (await one("SELECT COUNT(*) n FROM orders WHERE status IN ('shipped','out_for_delivery') AND created_at < (NOW() - INTERVAL '8 days')::TEXT")).n;
+  const abandonedCandidates = await sql.unsafe("SELECT id, customer_name, customer_phone, total, created_at, status FROM orders WHERE status IN ('pending_payment','payment_failed') AND created_at > (NOW() - INTERVAL '24 hours')::TEXT ORDER BY created_at DESC LIMIT 20", []);
+  const abandonedList = [];
+  for (const o of abandonedCandidates) {
+    const check = await sql.unsafe("SELECT 1 FROM orders WHERE customer_phone=$1 AND status NOT IN ('pending_payment','payment_failed') AND created_at >= $2", [o.customer_phone, o.created_at]);
+    if (!check.length) abandonedList.push(o);
+  }
+  const unread = (await one('SELECT COUNT(*) n FROM messages WHERE handled=0')).n;
+  const inv = await inventory();
+  return { today: await breakdown(t), yesterday: await breakdown(y), toPack, codToPack, packed, packedLate, inTransit, stuck, abandoned: abandonedList, unread, low: inv.filter(p => p.low).map(p => ({ id: p.id, name: p.name, stock: p.stock, days: p.daysCover })) };
 }
 
 /* ---------- inventory intelligence ---------- */
-function inventory() {
+async function inventory() {
   const { list } = S.catalog();
   const sold = {};
-  db.prepare("SELECT product_id, -SUM(qty) u FROM stock_moves WHERE qty<0 AND reason LIKE 'Order %' AND at >= datetime('now','-30 days') GROUP BY product_id").all().forEach(r => { sold[r.product_id] = r.u; });
+  const soldRows = await sql.unsafe("SELECT product_id, -SUM(qty) u FROM stock_moves WHERE qty<0 AND reason LIKE 'Order %' AND at >= NOW() - INTERVAL '30 days' GROUP BY product_id", []);
+  soldRows.forEach(r => { sold[r.product_id] = r.u; });
   const back = {};
-  db.prepare("SELECT product_id, SUM(qty) u FROM stock_moves WHERE qty>0 AND (reason LIKE 'Cancelled %' OR reason LIKE 'Returned %' OR reason LIKE 'RTO %') AND at >= datetime('now','-30 days') GROUP BY product_id").all().forEach(r => { back[r.product_id] = r.u; });
+  const backRows = await sql.unsafe("SELECT product_id, SUM(qty) u FROM stock_moves WHERE qty>0 AND (reason LIKE 'Cancelled %' OR reason LIKE 'Returned %' OR reason LIKE 'RTO %') AND at >= NOW() - INTERVAL '30 days' GROUP BY product_id", []);
+  backRows.forEach(r => { back[r.product_id] = r.u; });
   return list.filter(p => p.kind === 'product').map(p => {
     const u30 = Math.max(0, (sold[p.id] || 0) - (back[p.id] || 0));
     const perDay = u30 / 30;
@@ -337,8 +369,8 @@ function inventory() {
 }
 
 /* ---------- customers: RFM + cohorts ---------- */
-function customers() {
-  const rows = allValidOrders();
+async function customers() {
+  const rows = await allValidOrders();
   const now = Date.now();
   const m = {};
   rows.forEach(o => {
@@ -373,10 +405,10 @@ function customers() {
 }
 
 /* ---------- discount codes performance ---------- */
-function discounts(q) {
+async function discounts(q) {
   const R = range(q);
-  const list = ordersIn(R.from, R.to);
-  const codes = db.prepare('SELECT * FROM coupons ORDER BY code').all();
+  const list = await ordersIn(R.from, R.to);
+  const codes = await sql.unsafe('SELECT * FROM coupons ORDER BY code', []);
   const m = Object.fromEntries(codes.map(c => [c.code, { ...c, used: 0, revenue: 0, given: 0 }]));
   list.forEach(o => { if (!o.coupon) return; const x = m[o.coupon] || (m[o.coupon] = { code: o.coupon, percent: null, active: 0, used: 0, revenue: 0, given: 0 }); x.used++; if (!REVERSED.includes(o.status)) x.revenue += o.total; x.given += o.discount; });
   const noCode = list.filter(o => !o.coupon);
@@ -385,22 +417,22 @@ function discounts(q) {
 }
 
 /* ---------- delivery & RTO ---------- */
-function delivery(q) {
+async function delivery(q) {
   const R = range(q);
-  const list = ordersIn(R.from, R.to);
-  const ev = db.prepare('SELECT status, MIN(at) at FROM order_events WHERE order_id=? GROUP BY status');
+  const list = await ordersIn(R.from, R.to);
   const h = (a, b) => (Date.parse(b.replace(' ', 'T') + 'Z') - Date.parse(a.replace(' ', 'T') + 'Z')) / 3600000;
   const ship = [], deliver = [];
   const pins = {};
-  list.forEach(o => {
-    const e = Object.fromEntries(ev.all(o.id).map(x => [x.status, x.at]));
+  for (const o of list) {
+    const evRows = await sql.unsafe('SELECT status, MIN(at) at FROM order_events WHERE order_id=$1 GROUP BY status', [o.id]);
+    const e = Object.fromEntries(evRows.map(x => [x.status, x.at]));
     if (e.shipped) ship.push(h(o.created_at, e.shipped));
     if (e.shipped && e.delivered) deliver.push(h(e.shipped, e.delivered) / 24);
     if (['shipped', 'out_for_delivery', 'delivered', 'returned', 'rto'].includes(o.status)) {
       const p = pins[o.pincode] || (pins[o.pincode] = { pincode: o.pincode, city: o.city, state: o.state, shipped: 0, rto: 0, cod: 0 });
       p.shipped++; if (o.status === 'rto') p.rto++; if (o.pay_method === 'cod') p.cod++;
     }
-  });
+  }
   const med = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const i = Math.floor(s.length / 2); return round(s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2); };
   const count = st => list.filter(o => st.includes(o.status)).length;
   const shippedAll = count(['shipped', 'out_for_delivery', 'delivered', 'returned', 'rto']);
@@ -416,9 +448,9 @@ function delivery(q) {
 }
 
 /* ---------- GST (B2C, prices inclusive of GST) ---------- */
-function gst(q) {
-  const R = range(q), c = cfg();
-  const list = ordersIn(R.from, R.to).filter(o => !REVERSED.includes(o.status));
+async function gst(q) {
+  const R = range(q), c = await cfg();
+  const list = (await ordersIn(R.from, R.to)).filter(o => !REVERSED.includes(o.status));
   const rate = c.gst_rate, home = c.home_state;
   const m = {};
   let tv = 0, cg = 0, sg = 0, ig = 0, inv = 0;
@@ -438,10 +470,10 @@ function gst(q) {
 }
 
 /* ---------- true profit per order ---------- */
-function profit(q) {
-  const R = range(q), c = cfg();
+async function profit(q) {
+  const R = range(q), c = await cfg();
   const { byId } = S.catalog();
-  const list = ordersIn(R.from, R.to);
+  const list = await ordersIn(R.from, R.to);
   const costOf = i => { const p = byId[i.id]; if (!p) return 0; if (p.kind === 'set') return (p.items || []).reduce((s, k) => s + ((byId[k] && byId[k].cost) || 0), 0) * i.q; return (p.cost || 0) * i.q; };
   const missingCost = Object.values(byId).filter(p => p.kind === 'product' && !(p.cost > 0)).map(p => p.name);
   let revenue = 0, gstAmt = 0, cogs = 0, ship = 0, gateway = 0, codCost = 0, rtoLoss = 0;
@@ -455,11 +487,11 @@ function profit(q) {
     ship += c.ship_cost;
     if (o.pay_method === 'cod') codCost += c.cod_cost; else gateway += o.total * c.gateway_pct / 100;
   });
-  const other = db.prepare(`SELECT category, SUM(amount) amt FROM expenses WHERE day BETWEEN ? AND ? AND category NOT IN ('Stock purchase','Courier & shipping') GROUP BY category ORDER BY amt DESC`).all(R.from, R.to);
+  const other = await sql.unsafe(`SELECT category, SUM(amount) amt FROM expenses WHERE day BETWEEN $1 AND $2 AND category NOT IN ('Stock purchase','Courier & shipping') GROUP BY category ORDER BY amt DESC`, [R.from, R.to]);
   const otherTotal = other.reduce((t, x) => t + x.amt, 0);
-  const profit = revenue - cogs - ship - gateway - codCost - rtoLoss - otherTotal;
+  const profitVal = revenue - cogs - ship - gateway - codCost - rtoLoss - otherTotal;
   return { range: R, settings: c, missingCost, revenueExGst: round(revenue), gst: round(gstAmt), cogs: round(cogs), shipping: round(ship), gateway: round(gateway), codCost: round(codCost), rtoLoss: round(rtoLoss), otherExpenses: round(otherTotal), otherByCat: other.map(x => ({ category: x.category, amount: round(x.amt) })),
-    profit: round(profit), margin: revenue ? round(profit / revenue * 100) : 0, orders: list.filter(o => !REVERSED.includes(o.status)).length };
+    profit: round(profitVal), margin: revenue ? round(profitVal / revenue * 100) : 0, orders: list.filter(o => !REVERSED.includes(o.status)).length };
 }
 
 /* ---------- curated report library (each returns a flat table) ---------- */
@@ -483,36 +515,42 @@ const LIB = [
   { id: 'expenses', cat: 'Finance', name: 'Expenses by category', q: 'Where is my money going?' },
   { id: 'daily-pl', cat: 'Finance', name: 'Daily sales vs expenses', q: 'Did each day make money?' }
 ];
-function runReport(id, q) {
+async function runReport(id, q) {
   const R = range(q);
   const T = (columns, rows, extra) => ({ id, ...LIB.find(r => r.id === id), range: R, columns, rows, ...(extra || {}) });
   const C = (key, label, type) => ({ key, label, type: type || 'text' });
   switch (id) {
-    case 'sales-over-time': { const s = series(ordersIn(R.from, R.to), R.from, R.to, bucketOf(R.n)); return T([C('k', 'Period'), C('orders', 'Orders', 'int'), C('net', 'Net sales', 'inr'), C('total', 'Total sales', 'inr')], s, { chart: { type: 'line', x: 'k', y: 'total' } }); }
-    case 'sales-by-product': return T([C('name', 'Product'), C('units', 'Units', 'int'), C('gross', 'Gross sales', 'inr'), C('discounts', 'Discounts', 'inr'), C('reversals', 'Returns/RTO', 'inr'), C('net', 'Net sales', 'inr')], byProduct(ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'name', y: 'net' } });
-    case 'sales-breakdown': { const b = breakdown(ordersIn(R.from, R.to)); return T([C('label', 'Line'), C('value', 'Amount', 'inr')], [
+    case 'sales-over-time': { const s = series(await ordersIn(R.from, R.to), R.from, R.to, bucketOf(R.n)); return T([C('k', 'Period'), C('orders', 'Orders', 'int'), C('net', 'Net sales', 'inr'), C('total', 'Total sales', 'inr')], s, { chart: { type: 'line', x: 'k', y: 'total' } }); }
+    case 'sales-by-product': return T([C('name', 'Product'), C('units', 'Units', 'int'), C('gross', 'Gross sales', 'inr'), C('discounts', 'Discounts', 'inr'), C('reversals', 'Returns/RTO', 'inr'), C('net', 'Net sales', 'inr')], byProduct(await ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'name', y: 'net' } });
+    case 'sales-breakdown': { const b = await breakdown(await ordersIn(R.from, R.to)); return T([C('label', 'Line'), C('value', 'Amount', 'inr')], [
       { label: 'Gross sales', value: b.gross }, { label: '− Code discounts', value: -b.coupon }, { label: '− Prepaid discounts', value: -b.prepaid }, { label: '− Returns, RTO & cancellations', value: -b.reversals },
       { label: '= Net sales', value: b.net }, { label: '+ Shipping charges', value: b.shipping }, { label: '+ COD fees', value: b.codFees }, { label: '= Total sales', value: b.total }, { label: 'of which GST (included)', value: b.gst }]); }
-    case 'sales-by-payment': return T([C('name', 'Method'), C('orders', 'Orders', 'int'), C('total', 'Total sales', 'inr'), C('delivered', 'Delivered', 'int'), C('rto', 'RTO', 'int'), C('cancelled', 'Cancelled', 'int')], byPayment(ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'name', y: 'orders' } });
-    case 'sales-by-state': return T([C('state', 'State'), C('orders', 'Orders', 'int'), C('total', 'Total sales', 'inr'), C('cod', 'COD orders', 'int'), C('rtoRate', 'RTO %', 'pct')], byState(ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'state', y: 'total' } });
-    case 'discount-performance': return T([C('code', 'Code'), C('percent', 'Off %', 'int'), C('used', 'Orders', 'int'), C('revenue', 'Revenue', 'inr'), C('given', 'Discount given', 'inr'), C('aov', 'Avg order', 'inr'), C('roi', '₹ revenue per ₹1 discount', 'x')], discounts(q).codes, { chart: { type: 'bar', x: 'code', y: 'revenue' } });
-    case 'traffic-sources': return T([C('source', 'Source'), C('sessions', 'Visits', 'int'), C('orders', 'Visits that bought', 'int')], traffic(R.from, R.to).sources, { chart: { type: 'bar', x: 'source', y: 'sessions' } });
+    case 'sales-by-payment': return T([C('name', 'Method'), C('orders', 'Orders', 'int'), C('total', 'Total sales', 'inr'), C('delivered', 'Delivered', 'int'), C('rto', 'RTO', 'int'), C('cancelled', 'Cancelled', 'int')], byPayment(await ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'name', y: 'orders' } });
+    case 'sales-by-state': return T([C('state', 'State'), C('orders', 'Orders', 'int'), C('total', 'Total sales', 'inr'), C('cod', 'COD orders', 'int'), C('rtoRate', 'RTO %', 'pct')], byState(await ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'state', y: 'total' } });
+    case 'discount-performance': return T([C('code', 'Code'), C('percent', 'Off %', 'int'), C('used', 'Orders', 'int'), C('revenue', 'Revenue', 'inr'), C('given', 'Discount given', 'inr'), C('aov', 'Avg order', 'inr'), C('roi', '₹ revenue per ₹1 discount', 'x')], (await discounts(q)).codes, { chart: { type: 'bar', x: 'code', y: 'revenue' } });
+    case 'traffic-sources': return T([C('source', 'Source'), C('sessions', 'Visits', 'int'), C('orders', 'Visits that bought', 'int')], (await traffic(R.from, R.to)).sources, { chart: { type: 'bar', x: 'source', y: 'sessions' } });
     case 'orders-list': return T([C('id', 'Order'), C('day', 'Date'), C('customer_name', 'Customer'), C('city', 'City'), C('state', 'State'), C('pay', 'Payment'), C('status', 'Status'), C('coupon', 'Code'), C('total', 'Total', 'inr')],
-      ordersIn(R.from, R.to).reverse().map(o => ({ ...o, pay: o.pay_method.toUpperCase() })));
-    case 'delivery-rto': return T([C('state', 'State'), C('orders', 'Orders', 'int'), C('shipped', 'Shipped', 'int'), C('rto', 'RTO', 'int'), C('rtoRate', 'RTO %', 'pct'), C('cod', 'COD orders', 'int')], delivery(q).byState, { chart: { type: 'bar', x: 'state', y: 'rtoRate' } });
-    case 'risky-pincodes': return T([C('pincode', 'Pincode'), C('city', 'City'), C('state', 'State'), C('shipped', 'Shipped', 'int'), C('rto', 'RTO', 'int'), C('rtoRate', 'RTO %', 'pct'), C('cod', 'COD', 'int')], delivery(q).riskyPins);
-    case 'inventory-cover': return T([C('name', 'Product'), C('sku', 'SKU'), C('stock', 'In stock', 'int'), C('sold30', 'Sold (30 days)', 'int'), C('perDay', 'Per day', 'num'), C('daysCover', 'Days left', 'int'), C('sellThrough', 'Sell-through %', 'pct'), C('value', 'Stock value (cost)', 'inr')], inventory(), { chart: { type: 'bar', x: 'name', y: 'daysCover' }, noDate: true });
-    case 'customers-top': return T([C('name', 'Customer'), C('city', 'City'), C('orders', 'Orders', 'int'), C('spent', 'Spent', 'inr'), C('days', 'Days since last order', 'int'), C('group', 'Group')], customers().list.slice(0, 200), { noDate: true });
-    case 'customers-rfm': return T([C('group', 'Group'), C('customers', 'Customers', 'int'), C('spent', 'Total spent', 'inr')], customers().groups, { chart: { type: 'bar', x: 'group', y: 'customers' }, noDate: true });
-    case 'gst-state': return T([C('state', 'Place of supply'), C('type', 'Type'), C('rate', 'Rate %', 'int'), C('invoices', 'Invoices', 'int'), C('invoiceValue', 'Invoice value', 'inr2'), C('taxable', 'Taxable value', 'inr2'), C('igst', 'IGST', 'inr2'), C('cgst', 'CGST', 'inr2'), C('sgst', 'SGST', 'inr2')], gst(q).byState);
-    case 'gst-hsn': return T([C('hsn', 'HSN'), C('description', 'Description'), C('uqc', 'UQC'), C('qty', 'Total qty', 'int'), C('value', 'Total value', 'inr2'), C('taxable', 'Taxable value', 'inr2'), C('igst', 'IGST', 'inr2'), C('cgst', 'CGST', 'inr2'), C('sgst', 'SGST', 'inr2'), C('rate', 'Rate %', 'int')], gst(q).hsnSummary);
-    case 'profit': { const p = profit(q); return T([C('label', 'Line'), C('value', 'Amount', 'inr')], [
+      (await ordersIn(R.from, R.to)).reverse().map(o => ({ ...o, pay: o.pay_method.toUpperCase() })));
+    case 'delivery-rto': return T([C('state', 'State'), C('orders', 'Orders', 'int'), C('shipped', 'Shipped', 'int'), C('rto', 'RTO', 'int'), C('rtoRate', 'RTO %', 'pct'), C('cod', 'COD orders', 'int')], (await delivery(q)).byState, { chart: { type: 'bar', x: 'state', y: 'rtoRate' } });
+    case 'risky-pincodes': return T([C('pincode', 'Pincode'), C('city', 'City'), C('state', 'State'), C('shipped', 'Shipped', 'int'), C('rto', 'RTO', 'int'), C('rtoRate', 'RTO %', 'pct'), C('cod', 'COD', 'int')], (await delivery(q)).riskyPins);
+    case 'inventory-cover': return T([C('name', 'Product'), C('sku', 'SKU'), C('stock', 'In stock', 'int'), C('sold30', 'Sold (30 days)', 'int'), C('perDay', 'Per day', 'num'), C('daysCover', 'Days left', 'int'), C('sellThrough', 'Sell-through %', 'pct'), C('value', 'Stock value (cost)', 'inr')], await inventory(), { chart: { type: 'bar', x: 'name', y: 'daysCover' }, noDate: true });
+    case 'customers-top': return T([C('name', 'Customer'), C('city', 'City'), C('orders', 'Orders', 'int'), C('spent', 'Spent', 'inr'), C('days', 'Days since last order', 'int'), C('group', 'Group')], (await customers()).list.slice(0, 200), { noDate: true });
+    case 'customers-rfm': return T([C('group', 'Group'), C('customers', 'Customers', 'int'), C('spent', 'Total spent', 'inr')], (await customers()).groups, { chart: { type: 'bar', x: 'group', y: 'customers' }, noDate: true });
+    case 'gst-state': return T([C('state', 'Place of supply'), C('type', 'Type'), C('rate', 'Rate %', 'int'), C('invoices', 'Invoices', 'int'), C('invoiceValue', 'Invoice value', 'inr2'), C('taxable', 'Taxable value', 'inr2'), C('igst', 'IGST', 'inr2'), C('cgst', 'CGST', 'inr2'), C('sgst', 'SGST', 'inr2')], (await gst(q)).byState);
+    case 'gst-hsn': return T([C('hsn', 'HSN'), C('description', 'Description'), C('uqc', 'UQC'), C('qty', 'Total qty', 'int'), C('value', 'Total value', 'inr2'), C('taxable', 'Taxable value', 'inr2'), C('igst', 'IGST', 'inr2'), C('cgst', 'CGST', 'inr2'), C('sgst', 'SGST', 'inr2'), C('rate', 'Rate %', 'int')], (await gst(q)).hsnSummary);
+    case 'profit': { const p = await profit(q); return T([C('label', 'Line'), C('value', 'Amount', 'inr')], [
       { label: 'Sales (excl. GST)', value: p.revenueExGst }, { label: '− Product cost (COGS)', value: -p.cogs }, { label: '− Courier cost', value: -p.shipping }, { label: '− Payment gateway fees', value: -p.gateway },
       { label: '− COD handling', value: -p.codCost }, { label: '− RTO losses', value: -p.rtoLoss }, { label: '− Other expenses (ads, packaging, salaries…)', value: -p.otherExpenses }, { label: '= Profit', value: p.profit }], { note: p.missingCost.length ? 'Add product costs in Products to make this accurate: ' + p.missingCost.join(', ') : '' }); }
-    case 'expenses': { const e = expenseSummary(R.from, R.to); return T([C('category', 'Category'), C('entries', 'Entries', 'int'), C('amount', 'Amount', 'inr')], e.byCat, { chart: { type: 'bar', x: 'category', y: 'amount' } }); }
-    case 'daily-pl': { const list = ordersIn(R.from, R.to); const ex = {}; db.prepare('SELECT day, SUM(amount) a FROM expenses WHERE day BETWEEN ? AND ? GROUP BY day').all(R.from, R.to).forEach(x => { ex[x.day] = x.a; });
-      const rows = []; for (let d = R.from; d <= R.to; d = addDays(d, 1)) { const b = breakdown(list.filter(o => o.day === d)); rows.push({ day: d, orders: b.orders, sales: b.total, expenses: round(ex[d] || 0), net: round(b.total - (ex[d] || 0)) }); }
-      return T([C('day', 'Date'), C('orders', 'Orders', 'int'), C('sales', 'Sales', 'inr'), C('expenses', 'Expenses', 'inr'), C('net', 'Sales − expenses', 'inr')], rows.reverse(), { chart: { type: 'line', x: 'day', y: 'net' } }); }
+    case 'expenses': { const e = await expenseSummary(R.from, R.to); return T([C('category', 'Category'), C('entries', 'Entries', 'int'), C('amount', 'Amount', 'inr')], e.byCat, { chart: { type: 'bar', x: 'category', y: 'amount' } }); }
+    case 'daily-pl': {
+      const list = await ordersIn(R.from, R.to);
+      const ex = {};
+      const exRows = await sql.unsafe('SELECT day, SUM(amount) a FROM expenses WHERE day BETWEEN $1 AND $2 GROUP BY day', [R.from, R.to]);
+      exRows.forEach(x => { ex[x.day] = x.a; });
+      const rows = [];
+      for (let d = R.from; d <= R.to; d = addDays(d, 1)) { const b = await breakdown(list.filter(o => o.day === d)); rows.push({ day: d, orders: b.orders, sales: b.total, expenses: round(ex[d] || 0), net: round(b.total - (ex[d] || 0)) }); }
+      return T([C('day', 'Date'), C('orders', 'Orders', 'int'), C('sales', 'Sales', 'inr'), C('expenses', 'Expenses', 'inr'), C('net', 'Sales − expenses', 'inr')], rows.reverse(), { chart: { type: 'line', x: 'day', y: 'net' } });
+    }
     default: return null;
   }
 }
@@ -524,10 +562,10 @@ const cl = (v, n) => (v == null ? null : String(v).replace(/[^\w\-./:@ ]/g, '').
 const CC = { IN: 'India', US: 'United States', GB: 'United Kingdom', AE: 'United Arab Emirates', CA: 'Canada', AU: 'Australia', SG: 'Singapore', NP: 'Nepal', BD: 'Bangladesh', LK: 'Sri Lanka', PK: 'Pakistan', DE: 'Germany', FR: 'France', SA: 'Saudi Arabia', MY: 'Malaysia', QA: 'Qatar', KW: 'Kuwait', OM: 'Oman', NZ: 'New Zealand' };
 const ccName = hc => CC[hc] || (hc && hc.length === 2 ? hc : '');
 const isPrivateIp = ip => !ip || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$|fc|fd)/i.test(ip);
-function saveGeo(ip, country, region, city) {
+async function saveGeo(ip, country, region, city) {
   try {
-    db.prepare('INSERT OR REPLACE INTO geo (ip,country,region,city) VALUES (?,?,?,?)').run(ip, country || 'Unknown', region || '', city || '');
-    db.prepare("UPDATE events SET country=?, city=? WHERE ip=? AND (country IS NULL OR country='')").run(country || 'Unknown', city || '', ip);
+    await sql`INSERT INTO geo (ip,country,region,city) VALUES (${ip},${country || 'Unknown'},${region || ''},${city || ''}) ON CONFLICT (ip) DO UPDATE SET country=EXCLUDED.country, region=EXCLUDED.region, city=EXCLUDED.city`;
+    await sql`UPDATE events SET country=${country || 'Unknown'}, city=${city || ''} WHERE ip=${ip} AND (country IS NULL OR country='')`;
   } catch (e) { }
 }
 function geoLookup(ip) {
@@ -542,61 +580,61 @@ function geoLookup(ip) {
   });
 }
 function resolveGeo(ip, hc) {
-  setImmediate(() => {
+  setImmediate(async () => {
     try {
-      if (!ip || db.prepare('SELECT 1 FROM geo WHERE ip=?').get(ip)) return;
-      if (isPrivateIp(ip)) { saveGeo(ip, ccName(hc) || 'Local', '', ''); return; }
-      if (ccName(hc)) { saveGeo(ip, ccName(hc), '', ''); return; }
+      if (!ip || (await sql`SELECT 1 FROM geo WHERE ip=${ip}`).length) return;
+      if (isPrivateIp(ip)) { await saveGeo(ip, ccName(hc) || 'Local', '', ''); return; }
+      if (ccName(hc)) { await saveGeo(ip, ccName(hc), '', ''); return; }
       geoLookup(ip).then(rr => saveGeo(ip, rr ? rr.country : 'Unknown', rr ? rr.region : '', rr ? rr.city : ''));
     } catch (e) { }
   });
 }
 
-function logEvent(b) {
+async function logEvent(b) {
   if (!b || !EVT.includes(b.e) || !/^[a-z0-9]{6,40}$/i.test(String(b.sid || ''))) return false;
   const ip = cl(b.ip, 45);
-  const g = ip ? db.prepare('SELECT country, city FROM geo WHERE ip=?').get(ip) : null;
-  db.prepare('INSERT INTO events (sid,type,product,path,ref,utm_source,utm_medium,utm_campaign,device,ip,country,city) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
-    .run(b.sid, b.e, cl(b.p, 40), cl(b.path, 60), cl(b.ref, 80), cl(b.us, 40), cl(b.um, 40), cl(b.uc, 60), ['mobile', 'desktop', 'tablet'].includes(b.dev) ? b.dev : null, ip || null, g ? g.country : null, g ? g.city : null);
+  const gRows = ip ? await sql`SELECT country, city FROM geo WHERE ip=${ip}` : [];
+  const g = gRows.length ? gRows[0] : null;
+  await sql`INSERT INTO events (sid,type,product,path,ref,utm_source,utm_medium,utm_campaign,device,ip,country,city)
+    VALUES (${b.sid},${b.e},${cl(b.p, 40)},${cl(b.path, 60)},${cl(b.ref, 80)},${cl(b.us, 40)},${cl(b.um, 40)},${cl(b.uc, 60)},${['mobile', 'desktop', 'tablet'].includes(b.dev) ? b.dev : null},${ip || null},${g ? g.country : null},${g ? g.city : null})`;
   if (ip && !g) resolveGeo(ip, b.hc);
   return true;
 }
-function pruneEvents() { db.prepare("DELETE FROM events WHERE at < datetime('now','-400 days')").run(); }
-
+async function pruneEvents() { await sql.unsafe("DELETE FROM events WHERE at < (NOW() - INTERVAL '30 days')::TEXT", []); }
 
 /* ---------- expenses ---------- */
 const EXP_CATS = ['Ads & marketing', 'Influencers', 'Packaging', 'Courier & shipping', 'Stock purchase', 'Salaries', 'Rent & utilities', 'Software & tools', 'Other'];
-function listExpenses(from, to) { return db.prepare('SELECT * FROM expenses WHERE day BETWEEN ? AND ? ORDER BY day DESC, id DESC').all(from, to); }
-function addExpense(b) {
+async function listExpenses(from, to) { return await sql.unsafe('SELECT * FROM expenses WHERE day BETWEEN $1 AND $2 ORDER BY day DESC, id DESC', [from, to]); }
+async function addExpense(b) {
   const day = parseDay(b.day) || ymd(new Date());
   const category = EXP_CATS.includes(b.category) ? b.category : 'Other';
   const amount = Math.round(Number(b.amount) * 100) / 100;
   if (!(amount > 0 && amount < 10000000)) { const e = new Error('Enter an amount above ₹0.'); e.status = 400; throw e; }
   const note = String(b.note || '').replace(/[<>\u0000-\u001f]/g, '').trim().slice(0, 120) || null;
   const via = ['UPI', 'Cash', 'Card', 'Bank transfer', 'Other'].includes(b.paid_via) ? b.paid_via : null;
-  const r = db.prepare('INSERT INTO expenses (day,category,amount,note,paid_via) VALUES (?,?,?,?,?)').run(day, category, amount, note, via);
-  return { id: r.lastInsertRowid };
+  const r = await sql`INSERT INTO expenses (day,category,amount,note,paid_via) VALUES (${day},${category},${amount},${note},${via}) RETURNING id`;
+  return { id: r[0].id };
 }
-function delExpense(id) { db.prepare('DELETE FROM expenses WHERE id=?').run(Number(id)); }
-function expenseSummary(from, to) {
-  const byCat = db.prepare('SELECT category, COUNT(*) entries, SUM(amount) amount FROM expenses WHERE day BETWEEN ? AND ? GROUP BY category ORDER BY amount DESC').all(from, to).map(x => ({ ...x, amount: round(x.amount) }));
+async function delExpense(id) { await sql.unsafe('DELETE FROM expenses WHERE id=$1', [Number(id)]); }
+async function expenseSummary(from, to) {
+  const byCat = (await sql.unsafe('SELECT category, COUNT(*) entries, SUM(amount) amount FROM expenses WHERE day BETWEEN $1 AND $2 GROUP BY category ORDER BY amount DESC', [from, to])).map(x => ({ ...x, amount: round(x.amount) }));
   return { total: round(byCat.reduce((t, x) => t + x.amount, 0)), byCat };
 }
 
 /* ---------- daily report (WhatsApp) ---------- */
 const fmtINR = n => (n < 0 ? '-' : '') + '₹' + Math.round(Math.abs(n)).toLocaleString('en-IN');
 const fmtDay = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-function daily(dayIn) {
+async function daily(dayIn) {
   const day = parseDay(dayIn) || ymd(new Date());
-  const list = ordersIn(day, day), b = breakdown(list);
-  const prevDay = addDays(day, -1), pb = breakdown(ordersIn(prevDay, prevDay));
+  const list = await ordersIn(day, day), b = await breakdown(list);
+  const prevDay = addDays(day, -1), pb = await breakdown(await ordersIn(prevDay, prevDay));
   const kept = list.filter(o => !REVERSED.includes(o.status));
   const cod = kept.filter(o => o.pay_method === 'cod').length, prepaid = kept.length - cod;
   const prods = byProduct(list).filter(p => p.net > 0);
-  const ex = expenseSummary(day, day);
+  const ex = await expenseSummary(day, day);
   const monthFrom = day.slice(0, 8) + '01';
-  const mb = breakdown(ordersIn(monthFrom, day)), mex = expenseSummary(monthFrom, day);
-  const H = home();
+  const mb = await breakdown(await ordersIn(monthFrom, day)), mex = await expenseSummary(monthFrom, day);
+  const H = await home();
   const data = { day, label: fmtDay(day), sales: b.total, orders: b.orders, kept: kept.length, units: b.units, aov: kept.length ? round(b.total / kept.length) : 0, cod, prepaid,
     cancelled: b.revOrders, prevSales: pb.total, top: prods[0] ? { name: prods[0].name.replace('RIANYA ', ''), units: prods[0].units } : null,
     expenses: ex.total, expensesByCat: ex.byCat, net: round(b.total - ex.total),
@@ -609,21 +647,18 @@ function daily(dayIn) {
   L.push(`💰 Total sales: *${fmtINR(data.sales)}*${ch != null ? ` (${ch >= 0 ? '▲' : '▼'} ${Math.abs(ch)}% vs yesterday)` : ''}`);
   L.push(`🛍️ Orders: ${data.orders}${data.cancelled ? ` (${data.cancelled} cancelled/returned)` : ''} · Units: ${data.units}`);
   if (data.kept) L.push(`💵 COD ${cod} · Prepaid ${prepaid} · Avg order ${fmtINR(data.aov)}`);
-  if (data.top) L.push(`⭐ Top seller: ${data.top.name} (${data.top.units})`);
-  L.push('', '*Expenses*');
-  if (ex.byCat.length) ex.byCat.forEach(x => L.push(`• ${x.category}: ${fmtINR(x.amount)}`));
-  else L.push('• No expenses added for today');
-  L.push(`Total expenses: *${fmtINR(data.expenses)}*`, '');
-  L.push(`📊 *Sales − expenses: ${fmtINR(data.net)}*`, '');
-  const mLabel = new Date(day + 'T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
-  L.push(`*This month (1–${+day.slice(8)} ${mLabel})*`);
-  L.push(`Sales ${fmtINR(data.month.sales)} · Expenses ${fmtINR(data.month.expenses)}`);
-  L.push(`Sales − expenses: *${fmtINR(data.month.net)}*`, '');
+  if (data.top) L.push(`⭐ Top product: ${data.top.name} (${data.top.units} units)`);
+  L.push('');
+  L.push('*Expenses*');
+  L.push(`💸 Today: ${fmtINR(data.expenses)} · Net: ${fmtINR(data.net)}`);
+  L.push('');
+  L.push(`*${day.slice(0, 7)} so far*`);
+  L.push(`📊 Sales ${fmtINR(data.month.sales)} · Expenses ${fmtINR(data.month.expenses)} · Net ${fmtINR(data.month.net)}`);
   const todo = [];
-  if (H.toPack) todo.push(`📦 ${H.toPack} to pack${H.codToPack ? ` (${H.codToPack} COD to confirm)` : ''}`);
-  if (H.inTransit) todo.push(`🚚 ${H.inTransit} in transit`);
-  if (H.low.length) todo.push('⚠️ Low stock: ' + H.low.map(p => `${p.name.replace(/^(Hydrating|Radiance|Silk-Shield) /, '')} (${p.stock})`).join(', '));
-  if (todo.length) { L.push('*To do*', ...todo); }
+  if (data.todo.toPack) todo.push(`📦 ${data.todo.toPack} to pack (${data.todo.codToPack} COD)`);
+  if (data.todo.inTransit) todo.push(`🚚 ${data.todo.inTransit} in transit`);
+  if (data.todo.low && data.todo.low.length) todo.push('⚠️ Low stock: ' + data.todo.low.map(p => `${p.name.replace(/^(Hydrating|Radiance|Silk-Shield) /, '')} (${p.stock})`).join(', '));
+  if (todo.length) { L.push('', '*To do*', ...todo); }
   data.text = L.join('\n');
   /* one-line values for the WhatsApp Business template (template parameters cannot contain new lines) */
   data.params = [data.label, fmtINR(data.sales), String(data.orders), `COD ${cod} / Prepaid ${prepaid}`, fmtINR(data.expenses), fmtINR(data.net), fmtINR(data.month.sales), fmtINR(data.month.expenses), fmtINR(data.month.net)];
@@ -631,6 +666,6 @@ function daily(dayIn) {
 }
 
 /* fill state for existing orders once */
-db.prepare('SELECT id, pincode FROM orders WHERE state IS NULL').all().forEach(o => db.prepare('UPDATE orders SET state=? WHERE id=?').run(stateOf(o.pincode), o.id));
+(async () => { try { const rows = await sql`SELECT id, pincode FROM orders WHERE state IS NULL`; for (const o of rows) await sql`UPDATE orders SET state=${stateOf(o.pincode)} WHERE id=${o.id}`; } catch(e) {} })();
 
 module.exports = { EXP_CATS, listExpenses, addExpense, delExpense, expenseSummary, daily, ymd, cfg, saveCfg, stateOf, range, overview, home, inventory, customers, discounts, delivery, gst, profit, LIB, runReport, logEvent, pruneEvents, breakdown, ordersIn, live, abandoned, dismissDraft };
