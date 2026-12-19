@@ -4,13 +4,19 @@
    fills in the <head> for whichever address is opened, so Google sees a proper page. */
 const fs = require('fs');
 const path = require('path');
-const { db } = require('./db');
+const { sql } = require('./db');
 const CONTENT = require('./content');
 
 const SITE = () => String(process.env.FRONTEND_URL || 'https://rianya.in').replace(/\/$/, '');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
-function ct(k) { const o = CONTENT.overrides(); return k in o ? o[k] : (CONTENT.SCHEMA.fields[k] || {}).d; }
+
+/* Override cache: refreshed once per request (and once at startup) */
+let _overrideCache = {};
+async function refreshOverrides() { try { _overrideCache = await CONTENT.overrides(); } catch (e) { } }
+refreshOverrides();
+
+function ct(k) { const o = _overrideCache; return k in o ? o[k] : (CONTENT.SCHEMA.fields[k] || {}).d; }
 const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : s; };
 
 const PRODUCTS = { cleanser: 'hydrating-silk-cleanser', serum: 'radiance-revival-serum', cream: 'silk-shield-ceramide-cream' };
@@ -63,15 +69,20 @@ function aliasFor(p) {
   return null;
 }
 
-function productRow(id) { try { return db.prepare('SELECT * FROM products WHERE id=?').get(id); } catch (e) { return null; } }
-function reviewStats(id) {
-  try { const r = db.prepare("SELECT COUNT(*) n, AVG(stars) a FROM reviews WHERE status='approved' AND product_id=?").get(id); return r && r.n ? { n: r.n, a: Math.round(r.a * 10) / 10 } : null; } catch (e) { return null; }
+async function productRow(id) {
+  try { return (await sql`SELECT * FROM products WHERE id=${id}`)[0] || null; } catch (e) { return null; }
+}
+async function reviewStats(id) {
+  try {
+    const r = (await sql`SELECT COUNT(*) n, AVG(stars) a FROM reviews WHERE status='approved' AND product_id=${id}`)[0];
+    return r && r.n ? { n: r.n, a: Math.round(r.a * 10) / 10 } : null;
+  } catch (e) { return null; }
 }
 const img = s => (s ? SITE() + '/' + String(s).replace(/^\//, '') : SITE() + '/assets/img/33470e6992.jpg');
 const NAMES = { cleanser: 'Hydrating Silk Cleanser', serum: 'Radiance Revival Serum', cream: 'Silk-Shield Ceramide Cream' };
 
 /* title, description, image and structured data for one route */
-function meta(e) {
+async async function meta(e) {
   const brand = 'RIANYA';
   const D = { title: `${brand} | Thoughtful skincare essentials`, desc: clip(ct('hero.text') || ct('ft.desc'), 160), image: img(ct('hero.img')), ld: [] };
   const addr = String(ct('biz.addr') || '').trim(), pin = (addr.match(/\b\d{6}\b/) || [])[0];
@@ -104,20 +115,25 @@ function meta(e) {
     case 'refund-policy': return T('Returns & replacements', 'RIANYA policy on damaged or wrong items, cancellations and refunds.');
   }
   if (e.product) {
-    const id = e.product, p = productRow(id);
+    const id = e.product, p = await productRow(id);
     let cc = {}; if (p && p.custom) { try { cc = JSON.parse(p.content || '{}'); } catch (x) { } }
     const name = NAMES[id] || (p && p.name) || id;
     const imgs = (cc.imgs && cc.imgs.length) ? cc.imgs : (Array.isArray(ct(`p.${id}.imgs`)) ? ct(`p.${id}.imgs`) : []);
     const shortT = cc.short || ct(`p.${id}.short`) || '', concernT = cc.concern || ct(`p.${id}.concern`) || '', aboutT = cc.about || ct(`p.${id}.about`) || '';
-    const rs = reviewStats(id), desc = `${shortT} ${concernT}`.trim();
+    const rs = await reviewStats(id), desc = `${shortT} ${concernT}`.trim();
     const ld = { '@context': 'https://schema.org', '@type': 'Product', name: `${brand} ${name}`, description: aboutT || desc, brand: { '@type': 'Brand', name: brand }, sku: (p && p.sku) || id, image: imgs.slice(0, 5).map(img),
       offers: p ? { '@type': 'Offer', url: SITE() + e.p, priceCurrency: 'INR', price: String(p.price), availability: (p.stock || 0) > 0 && p.active !== 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock', itemCondition: 'https://schema.org/NewCondition' } : undefined };
     if (rs) ld.aggregateRating = { '@type': 'AggregateRating', ratingValue: String(rs.a), reviewCount: String(rs.n) };
     return T(`${name}${p && p.size ? ' ' + p.size : ''}`, desc, { image: img(imgs[0]), type: 'product', ld: [ld, { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Shop', item: SITE() + '/shop' }, { '@type': 'ListItem', position: 2, name, item: SITE() + e.p }] }] });
   }
   if (e.set) {
-    const id = e.set, p = productRow(id), name = ct(`b.${id}.name`) || id;
-    let inStock = false; try { inStock = p && p.active !== 0 && JSON.parse(p.items || '[]').every(i => ((productRow(i) || {}).stock || 0) > 0); } catch (x) { }
+    const id = e.set, p = await productRow(id), name = ct(`b.${id}.name`) || id;
+    let inStock = false;
+    try {
+      const itemIds = JSON.parse(p && p.items || '[]');
+      const stocks = await Promise.all(itemIds.map(i => productRow(i)));
+      inStock = p && p.active !== 0 && stocks.every(r => ((r || {}).stock || 0) > 0);
+    } catch (x) { }
     return T(name, ct(`b.${id}.desc`), { image: img(ct(`b.${id}.img`)), type: 'product', ld: p ? [{ '@context': 'https://schema.org', '@type': 'Product', name: `${brand} ${name}`, description: ct(`b.${id}.desc`), brand: { '@type': 'Brand', name: brand }, sku: id, image: [img(ct(`b.${id}.img`))], offers: { '@type': 'Offer', url: SITE() + e.p, priceCurrency: 'INR', price: String(p.price), availability: inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock' } }] : [] });
   }
   if (e.article) { const a = e.article; return T(a.title, a.intro || a.body, { image: img(a.img), type: 'article', ld: [{ '@context': 'https://schema.org', '@type': 'Article', headline: a.title, description: clip(a.intro || a.body, 200), image: [img(a.img)], author: { '@type': 'Organization', name: brand }, publisher: { '@type': 'Organization', name: brand, logo: { '@type': 'ImageObject', url: SITE() + '/mail/logo.png' } }, mainEntityOfPage: SITE() + e.p }] }); }
@@ -131,13 +147,21 @@ function template(siteDir) {
   if (!TPL || st.mtimeMs !== TPL_AT) { TPL = fs.readFileSync(f, 'utf8'); TPL_AT = st.mtimeMs; }
   return TPL;
 }
-function headFor(e, m) {
+
+async function headFor(e, m) {
   const url = SITE() + e.p;
   const ld = (m.ld || []).map(x => `<script type="application/ld+json">${JSON.stringify(x).replace(/</g, '\\u003c')}</script>`).join('\n');
   const gv = (String(ct('seo.gverify') || '').match(/content=["']([^"']+)/) || [null, ct('seo.gverify')])[1];
   const gvTag = gv && /^[A-Za-z0-9_-]{10,100}$/.test(String(gv).trim()) ? `<meta name="google-site-verification" content="${String(gv).trim()}">\n` : '';
   const fdv = (String(ct('meta.dv') || '').match(/content=["']([^"']+)/) || [null, ct('meta.dv')])[1];
   const fdvTag = fdv && /^[A-Za-z0-9]{10,60}$/.test(String(fdv).trim()) ? `<meta name="facebook-domain-verification" content="${String(fdv).trim()}">\n` : '';
+
+  let customScript = '';
+  try {
+    const cp = await (await (async () => { try { return await require('./store').customForStore(); } catch(e) { return { products: [], content: {} }; } })());
+    customScript = `window.RIANYA_CUSTOM=${JSON.stringify(cp.products).replace(/</g, '\\u003c')};window.RIANYA_CUSTOM_CONTENT=${JSON.stringify(cp.content).replace(/</g, '\\u003c')};`;
+  } catch (e) { }
+
   return `<base href="/">
 ${gvTag}${fdvTag}<title>${esc(m.title)}</title>
 <meta name="description" content="${esc(m.desc)}">
@@ -146,36 +170,43 @@ ${m.noindex ? '<meta name="robots" content="noindex,follow">' : ''}
 <meta property="og:site_name" content="RIANYA"><meta property="og:type" content="${m.type === 'article' ? 'article' : m.type === 'product' ? 'product' : 'website'}">
 <meta property="og:title" content="${esc(m.title)}"><meta property="og:description" content="${esc(m.desc)}"><meta property="og:url" content="${esc(url)}"><meta property="og:image" content="${esc(m.image)}">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${esc(m.title)}"><meta name="twitter:description" content="${esc(m.desc)}"><meta name="twitter:image" content="${esc(m.image)}">
-<script>window.RIANYA_PIXEL=${JSON.stringify(String(ct('meta.pixel') || '').replace(/\D/g, ''))};window.RIANYA_PAGE=${JSON.stringify({ route: e.r, path: e.p, title: m.title, desc: m.desc }).replace(/</g, '\\u003c')};window.RIANYA_PATHS=${JSON.stringify(Object.fromEntries(routeMap().map(x => [x.r, x.p]))).replace(/</g, '\\u003c')};${(() => { try { const cp = require('./store').customForStore(); return `window.RIANYA_CUSTOM=${JSON.stringify(cp.products).replace(/</g, '\\u003c')};window.RIANYA_CUSTOM_CONTENT=${JSON.stringify(cp.content).replace(/</g, '\\u003c')};`; } catch (e) { return ''; } })()}</script>
+<script>window.RIANYA_PIXEL=${JSON.stringify(String(ct('meta.pixel') || '').replace(/\D/g, ''))};window.RIANYA_PAGE=${JSON.stringify({ route: e.r, path: e.p, title: m.title, desc: m.desc }).replace(/</g, '\\u003c')};window.RIANYA_PATHS=${JSON.stringify(Object.fromEntries(routeMap().map(x => [x.r, x.p]))).replace(/</g, '\\u003c')};${customScript}</script>
 ${ld}`;
 }
-function render(siteDir, e) {
-  const m = meta(e);
+
+async function render(siteDir, e) {
+  const m = await meta(e);
   let h = template(siteDir);
   h = h.replace(/<title>[\s\S]*?<\/title>/i, '').replace(/<meta\s+name=["']description["'][^>]*>/gi, '');
-  const H = headFor(e, m);
+  const H = await headFor(e, m);
   return /<head>/i.test(h) ? h.replace(/<head>/i, '<head>\n' + H) : h.replace(/<html[^>]*>/i, x => x + '\n' + H);
 }
 
 /* express middleware: serve the site with the right <head> for clean addresses */
 function middleware(siteDir) {
-  return (req, res, next) => {
+  return async (req, res, next) => { return (async () => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     let p = decodeURIComponent(req.path).replace(/\/+$/, '') || '/';
     if (p === '/index.html') p = '/';
     const to = aliasFor(p); if (to && to !== p) return res.redirect(301, to);
+
+    /* Refresh content overrides once per request so ct() is current */
+    await refreshOverrides();
+
     const e = routeMap().find(x => x.p === p);
     if (!e) return next();
-    try { res.set('Cache-Control', 'no-cache'); res.type('html').send(render(siteDir, e)); } catch (err) { next(err); }
-  };
-}
+    try { res.set('Cache-Control', 'no-cache'); res.type('html').send(await render(siteDir, e)); } catch (err) { next(err); }
+  })().catch(next); };
 /* unknown addresses: friendly page that still loads the website, with a real 404 status */
 function notFound(siteDir) {
-  return (req, res, next) => {
+  return async (req, res, next) => { return (async () => {
     if (req.method !== 'GET' || req.path.startsWith('/api') || /\.[a-z0-9]{2,5}$/i.test(req.path)) return next();
-    try { res.status(404).type('html').send(render(siteDir, { r: 'home', p: '/' }).replace('<link rel="canonical"', '<meta name="robots" content="noindex"><link rel="canonical"')); } catch (err) { next(err); }
-  };
-}
+    try {
+      await refreshOverrides();
+      const html = await render(siteDir, { r: 'home', p: '/' });
+      res.status(404).type('html').send(html.replace('<link rel="canonical"', '<meta name="robots" content="noindex"><link rel="canonical"'));
+    } catch (err) { next(err); }
+  })().catch(next); };
 function sitemap() {
   const skip = new Set(['account', 'wishlist', 'track']);
   const pri = r => r === 'home' ? '1.0' : /^[pb]-/.test(r) ? '0.9' : ['shop', 'sets', 'skin-edit'].includes(r) ? '0.8' : '0.6';

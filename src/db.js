@@ -233,6 +233,32 @@ async function initSchema() {
       error TEXT,
       at TEXT DEFAULT (NOW() AT TIME ZONE 'UTC')::TEXT
     )`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS invoices (
+      id SERIAL PRIMARY KEY,
+      order_id TEXT UNIQUE NOT NULL,
+      number TEXT NOT NULL UNIQUE,
+      fy TEXT NOT NULL,
+      seq INTEGER NOT NULL
+    )`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS courier_track (
+      order_id TEXT PRIMARY KEY,
+      awb TEXT, status TEXT, status_type TEXT, location TEXT, status_at TEXT,
+      instructions TEXT, scans TEXT, checked_at BIGINT, error TEXT
+    )`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS courier_sync_log (
+      id SERIAL PRIMARY KEY,
+      at TEXT DEFAULT (NOW() AT TIME ZONE 'UTC')::TEXT,
+      checked INTEGER, changed INTEGER, info TEXT
+    )`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS courier_bookings (
+      id SERIAL PRIMARY KEY,
+      at TEXT NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC')::TEXT,
+      order_id TEXT, kind TEXT NOT NULL, ok INTEGER NOT NULL, waybill TEXT, info TEXT
+    )`;
 
   console.log('  Database schema ready (Neon PostgreSQL)');
 }
