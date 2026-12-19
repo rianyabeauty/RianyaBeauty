@@ -158,7 +158,7 @@ async function headFor(e, m) {
 
   let customScript = '';
   try {
-    const cp = await (await (async () => { try { return await require('./store').customForStore(); } catch(e) { return { products: [], content: {} }; } })());
+    const cp = await require('./store').customForStore();
     customScript = `window.RIANYA_CUSTOM=${JSON.stringify(cp.products).replace(/</g, '\\u003c')};window.RIANYA_CUSTOM_CONTENT=${JSON.stringify(cp.content).replace(/</g, '\\u003c')};`;
   } catch (e) { }
 
@@ -184,29 +184,30 @@ async function render(siteDir, e) {
 
 /* express middleware: serve the site with the right <head> for clean addresses */
 function middleware(siteDir) {
-  return async (req, res, next) => { return (async () => {
+  return async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
-    let p = decodeURIComponent(req.path).replace(/\/+$/, '') || '/';
-    if (p === '/index.html') p = '/';
-    const to = aliasFor(p); if (to && to !== p) return res.redirect(301, to);
-
-    /* Refresh content overrides once per request so ct() is current */
-    await refreshOverrides();
-
-    const e = routeMap().find(x => x.p === p);
-    if (!e) return next();
-    try { res.set('Cache-Control', 'no-cache'); res.type('html').send(await render(siteDir, e)); } catch (err) { next(err); }
-  })().catch(next); };
+    try {
+      let p = decodeURIComponent(req.path).replace(/\/+$/, '') || '/';
+      if (p === '/index.html') p = '/';
+      const to = aliasFor(p); if (to && to !== p) return res.redirect(301, to);
+      await refreshOverrides();
+      const e = routeMap().find(x => x.p === p);
+      if (!e) return next();
+      res.set('Cache-Control', 'no-cache'); res.type('html').send(await render(siteDir, e));
+    } catch (err) { next(err); }
+  };
+}
 /* unknown addresses: friendly page that still loads the website, with a real 404 status */
 function notFound(siteDir) {
-  return async (req, res, next) => { return (async () => {
+  return async (req, res, next) => {
     if (req.method !== 'GET' || req.path.startsWith('/api') || /\.[a-z0-9]{2,5}$/i.test(req.path)) return next();
     try {
       await refreshOverrides();
       const html = await render(siteDir, { r: 'home', p: '/' });
       res.status(404).type('html').send(html.replace('<link rel="canonical"', '<meta name="robots" content="noindex"><link rel="canonical"'));
     } catch (err) { next(err); }
-  })().catch(next); };
+  };
+}
 function sitemap() {
   const skip = new Set(['account', 'wishlist', 'track']);
   const pri = r => r === 'home' ? '1.0' : /^[pb]-/.test(r) ? '0.9' : ['shop', 'sets', 'skin-edit'].includes(r) ? '0.8' : '0.6';
