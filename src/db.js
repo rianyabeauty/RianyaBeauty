@@ -23,7 +23,7 @@ async function exec(statement) {
 }
 
 /* ---------- schema (runs on startup) ---------- */
-async function initSchema() {
+async function initSchema() { try {
   await sql`
     CREATE TABLE IF NOT EXISTS products (
       id TEXT PRIMARY KEY,
@@ -260,7 +260,7 @@ async function initSchema() {
       order_id TEXT, kind TEXT NOT NULL, ok INTEGER NOT NULL, waybill TEXT, info TEXT
     )`;
 
-  console.log('  Database schema ready (Neon PostgreSQL)');
+  } catch(e) { if (!e.message.includes('already exists')) throw e; } console.log('  Database schema ready (Neon PostgreSQL)');
 }
 
 /* ---------- seed first-run catalogue ---------- */

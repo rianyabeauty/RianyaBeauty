@@ -82,7 +82,7 @@ const img = s => (s ? SITE() + '/' + String(s).replace(/^\//, '') : SITE() + '/a
 const NAMES = { cleanser: 'Hydrating Silk Cleanser', serum: 'Radiance Revival Serum', cream: 'Silk-Shield Ceramide Cream' };
 
 /* title, description, image and structured data for one route */
-async async function meta(e) {
+async function meta(e) {
   const brand = 'RIANYA';
   const D = { title: `${brand} | Thoughtful skincare essentials`, desc: clip(ct('hero.text') || ct('ft.desc'), 160), image: img(ct('hero.img')), ld: [] };
   const addr = String(ct('biz.addr') || '').trim(), pin = (addr.match(/\b\d{6}\b/) || [])[0];
