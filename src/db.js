@@ -223,6 +223,16 @@ async function initSchema() {
       status TEXT DEFAULT 'pending',
       admin_note TEXT
     )`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS email_log (
+      id SERIAL PRIMARY KEY,
+      order_id TEXT,
+      kind TEXT NOT NULL,
+      to_addr TEXT NOT NULL,
+      status TEXT NOT NULL,
+      error TEXT,
+      at TEXT DEFAULT (NOW() AT TIME ZONE 'UTC')::TEXT
+    )`;
 
   console.log('  Database schema ready (Neon PostgreSQL)');
 }

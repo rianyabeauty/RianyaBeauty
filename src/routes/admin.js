@@ -120,7 +120,7 @@ r.get('/orders/:id', async (req, res, next) => {
     const rows = await sql`SELECT * FROM orders WHERE id=${req.params.id}`;
     const o = rows[0]; if (!o) return res.status(404).json({ error: 'Not found' });
     const events = await sql`SELECT * FROM order_events WHERE order_id=${o.id} ORDER BY id`;
-    res.json({ ...o, items: JSON.parse(o.items), events, emails: require('../mailer').forOrder(o.id), emailReady: require('../mailer').configured(), tracking: require('../couriers').tracking(o), live: require('../delhivery').latest(o.id), liveReady: require('../delhivery').configured(), book: require('../dlvbook').preview(o), invoice: (() => { try { const I = require('../invoice'); return I.issued(o) ? I.numberFor(o) : null; } catch (e) { return null; } })() });
+    res.json({ ...o, items: JSON.parse(o.items), events, emails: await require('../mailer').forOrder(o.id), emailReady: require('../mailer').configured(), tracking: require('../couriers').tracking(o), live: require('../delhivery').latest(o.id), liveReady: require('../delhivery').configured(), book: require('../dlvbook').preview(o), invoice: (() => { try { const I = require('../invoice'); return I.issued(o) ? I.numberFor(o) : null; } catch (e) { return null; } })() });
   } catch (e) { next(e); }
 });
 
@@ -272,13 +272,15 @@ r.delete('/accounts/:id', async (req, res, next) => { try { await ACCT.adminDele
 
 const MAIL = require('../mailer');
 r.get('/couriers', (req, res) => res.json(require('../couriers').LIST.map(c => c.id)));
-r.get('/emails', (req, res) => res.json(MAIL.status()));
-r.post('/emails/test', async (req, res, next) => { try { await MAIL.sendTest((req.body || {}).to); res.json({ ok: true, ...MAIL.status() }); } catch (e) { next(e); } });
-r.post('/orders/:id/email', async (req, res) => {
-  const kind = (req.body || {}).kind;
-  const r2 = await MAIL.sendOrderEmail(req.params.id, kind === 'dispatch' ? 'dispatch' : 'confirmation', true);
-  if (!r2.ok) return res.status(400).json({ error: r2.reason });
-  res.json({ ok: true, emails: MAIL.forOrder(req.params.id) });
+r.get('/emails', async (req, res, next) => { try { res.json(await MAIL.status()); } catch (e) { next(e); } });
+r.post('/emails/test', async (req, res, next) => { try { await MAIL.sendTest((req.body || {}).to); res.json({ ok: true, ...await MAIL.status() }); } catch (e) { next(e); } });
+r.post('/orders/:id/email', async (req, res, next) => {
+  try {
+    const kind = (req.body || {}).kind;
+    const r2 = await MAIL.sendOrderEmail(req.params.id, kind === 'dispatch' ? 'dispatch' : 'confirmation', true);
+    if (!r2.ok) return res.status(400).json({ error: r2.reason });
+    res.json({ ok: true, emails: await MAIL.forOrder(req.params.id) });
+  } catch (e) { next(e); }
 });
 
 const DLV = require('../delhivery');

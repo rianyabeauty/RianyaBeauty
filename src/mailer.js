@@ -8,17 +8,9 @@
    Nothing is sent until SMTP_USER and SMTP_PASS are set. */
 const fs = require('fs');
 const path = require('path');
-const { db, DATA_DIR } = require('./db');
+const { sql, DATA_DIR } = require('./db');
 const CONTENT = require('./content');
 const COUR = require('./couriers');
-
-db.exec(`CREATE TABLE IF NOT EXISTS email_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  order_id TEXT, kind TEXT NOT NULL, to_addr TEXT NOT NULL,
-  status TEXT NOT NULL, error TEXT,
-  at TEXT DEFAULT (datetime('now'))
-);`);
-if (!db.prepare('PRAGMA table_info(orders)').all().some(c => c.name === 'tracking_url')) db.exec('ALTER TABLE orders ADD COLUMN tracking_url TEXT');
 
 const SITE = () => String(process.env.FRONTEND_URL || 'https://rianya.in').replace(/\/$/, '');
 const fileMode = () => process.env.MAIL_TRANSPORT === 'file';
@@ -88,8 +80,15 @@ ${kind === 'confirmation' ? `<tr><td style="padding:16px 32px 4px" align="center
   return { subject, html, text: plain };
 }
 
-const log = (orderId, kind, to, status, error) => db.prepare('INSERT INTO email_log (order_id, kind, to_addr, status, error) VALUES (?,?,?,?,?)').run(orderId || null, kind, to, status, error ? String(error).slice(0, 300) : null);
-const alreadySent = (orderId, kind) => !!db.prepare("SELECT 1 FROM email_log WHERE order_id=? AND kind=? AND status='sent'").get(orderId, kind);
+const log = async (orderId, kind, to, status, error) => {
+  try {
+    await sql`INSERT INTO email_log (order_id, kind, to_addr, status, error) VALUES (${orderId || null}, ${kind}, ${to}, ${status}, ${error ? String(error).slice(0, 300) : null})`;
+  } catch (e) { console.error('email_log insert failed', e.message); }
+};
+const alreadySent = async (orderId, kind) => {
+  const rows = await sql`SELECT 1 FROM email_log WHERE order_id=${orderId} AND kind=${kind} AND status='sent'`;
+  return rows.length > 0;
+};
 
 async function deliver(to, msg) {
   const info = await getTransport().sendMail({ from: fromAddr(), to, replyTo: process.env.MAIL_REPLY_TO || process.env.SMTP_USER || undefined, subject: msg.subject, html: msg.html, text: msg.text, attachments: msg.attachments });
@@ -101,12 +100,13 @@ async function deliver(to, msg) {
 async function sendOrderEmail(orderId, kind, force) {
   try {
     if (!['confirmation', 'dispatch'].includes(kind)) return { ok: false, reason: 'Unknown email' };
-    const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+    const rows = await sql`SELECT * FROM orders WHERE id=${orderId}`;
+    const o = rows[0];
     if (!o) return { ok: false, reason: 'Order not found' };
     const to = String(o.customer_email || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) return { ok: false, reason: 'This customer did not give an email address.' };
-    if (!configured()) { log(o.id, kind, to, 'skipped', 'Email sending is not set up yet'); return { ok: false, reason: 'Email sending is not set up yet.' }; }
-    if (!force && alreadySent(o.id, kind)) return { ok: false, reason: 'Already sent' };
+    if (!configured()) { await log(o.id, kind, to, 'skipped', 'Email sending is not set up yet'); return { ok: false, reason: 'Email sending is not set up yet.' }; }
+    if (!force && await alreadySent(o.id, kind)) return { ok: false, reason: 'Already sent' };
     const msg = build(o, kind);
     /* order confirmation carries the GST invoice as a PDF */
     if (kind === 'confirmation') {
@@ -116,11 +116,14 @@ async function sendOrderEmail(orderId, kind, force) {
       } catch (e) { console.error('Invoice PDF failed', o.id, e.message); }
     }
     await deliver(to, msg);
-    log(o.id, kind, to, 'sent');
+    await log(o.id, kind, to, 'sent');
     return { ok: true };
   } catch (e) {
     console.error('Email failed', orderId, kind, e.message);
-    try { const o = db.prepare('SELECT customer_email FROM orders WHERE id=?').get(orderId); log(orderId, kind, (o && o.customer_email) || '?', 'failed', e.message); } catch (x) { }
+    try {
+      const rows = await sql`SELECT customer_email FROM orders WHERE id=${orderId}`;
+      await log(orderId, kind, (rows[0] && rows[0].customer_email) || '?', 'failed', e.message);
+    } catch (x) { }
     return { ok: false, reason: 'Sending failed: ' + e.message };
   }
 }
@@ -130,16 +133,19 @@ async function sendTest(to) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(to || ''))) throw Object.assign(new Error('Enter a valid email address.'), { status: 400 });
   if (!configured()) throw Object.assign(new Error('Email sending is not set up yet. Add SMTP_USER and SMTP_PASS in Hostinger first.'), { status: 400 });
   const sample = { id: 'RY-TEST', customer_name: 'Test Customer', customer_email: to, address: '12 Sample Street', city: 'Ahmedabad', pincode: '380001', pay_method: 'upi', items: JSON.stringify([{ name: 'RIANYA Radiance Revival Serum', q: 1, price: 899 }]), subtotal: 899, discount: 0, prepaid_discount: 45, shipping: 0, total: 854, courier: 'Delhivery', awb: '1234567890123' };
-  try { await deliver(to, build(sample, 'dispatch')); log(null, 'test', to, 'sent'); }
-  catch (e) { log(null, 'test', to, 'failed', e.message); throw Object.assign(new Error('Sending failed: ' + e.message), { status: 400 }); }
+  try { await deliver(to, build(sample, 'dispatch')); await log(null, 'test', to, 'sent'); }
+  catch (e) { await log(null, 'test', to, 'failed', e.message); throw Object.assign(new Error('Sending failed: ' + e.message), { status: 400 }); }
 }
-function status() {
+async function status() {
+  const logRows = await sql`SELECT * FROM email_log ORDER BY id DESC LIMIT 40`;
+  const sent30 = await sql`SELECT COUNT(*) n FROM email_log WHERE status='sent' AND at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days')::TEXT`;
+  const failed30 = await sql`SELECT COUNT(*) n FROM email_log WHERE status='failed' AND at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days')::TEXT`;
   return { configured: configured(), user: process.env.SMTP_USER || '', host: process.env.SMTP_HOST || 'smtp.gmail.com', from: fromAddr(),
-    log: db.prepare('SELECT * FROM email_log ORDER BY id DESC LIMIT 40').all(),
-    sent30: db.prepare("SELECT COUNT(*) n FROM email_log WHERE status='sent' AND at >= datetime('now','-30 days')").get().n,
-    failed30: db.prepare("SELECT COUNT(*) n FROM email_log WHERE status='failed' AND at >= datetime('now','-30 days')").get().n };
+    log: logRows,
+    sent30: parseInt(sent30[0].n) || 0,
+    failed30: parseInt(failed30[0].n) || 0 };
 }
-const forOrder = id => db.prepare('SELECT kind, to_addr, status, error, at FROM email_log WHERE order_id=? ORDER BY id').all(id);
+const forOrder = async id => await sql`SELECT kind, to_addr, status, error, at FROM email_log WHERE order_id=${id} ORDER BY id`;
 
 /* ---- New-order alert to the store inbox ---- */
 const alertTo = () => String(process.env.ORDER_ALERT_EMAIL || process.env.SMTP_USER || 'hello@rianya.in').trim();
@@ -170,17 +176,18 @@ ${items.map(i => `<tr><td style="padding:10px 0;font:400 14px/1.4 Arial,sans-ser
 }
 async function sendAdminAlert(orderId, force) {
   try {
-    const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+    const rows = await sql`SELECT * FROM orders WHERE id=${orderId}`;
+    const o = rows[0];
     if (!o) return { ok: false, reason: 'Order not found' };
     const to = alertTo();
-    if (!configured()) { log(o.id, 'admin_alert', to, 'skipped', 'Email sending is not set up yet'); return { ok: false, reason: 'Email not set up' }; }
-    if (!force && alreadySent(o.id, 'admin_alert')) return { ok: false, reason: 'Already sent' };
+    if (!configured()) { await log(o.id, 'admin_alert', to, 'skipped', 'Email sending is not set up yet'); return { ok: false, reason: 'Email not set up' }; }
+    if (!force && await alreadySent(o.id, 'admin_alert')) return { ok: false, reason: 'Already sent' };
     await deliver(to, buildAdminAlert(o));
-    log(o.id, 'admin_alert', to, 'sent');
+    await log(o.id, 'admin_alert', to, 'sent');
     return { ok: true };
   } catch (e) {
     console.error('Admin alert failed', orderId, e.message);
-    try { log(orderId, 'admin_alert', alertTo(), 'failed', e.message); } catch (x) { }
+    try { await log(orderId, 'admin_alert', alertTo(), 'failed', e.message); } catch (x) { }
     return { ok: false, reason: e.message };
   }
 }
