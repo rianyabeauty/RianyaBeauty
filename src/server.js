@@ -54,9 +54,12 @@ app.use((req, res, next) => {
 /* Admin panel */
 app.use('/admin', express.static(path.join(__dirname, '..', 'public', 'admin')));
 
-/* Optional: serve the website too, if the frontend folder is placed next to the backend
-   (../rianya-frontend or ./public/site). Then one server runs the whole store. */
-const siteDir = [path.join(__dirname, '..', 'public', 'site'), path.join(__dirname, '..', '..', 'rianya-frontend')].find(d => fs.existsSync(path.join(d, 'index.html')));
+const siteDir = [
+  path.join(__dirname, '..', 'public', 'site'),
+  path.join('/var/task', 'public', 'site'),
+  path.join(__dirname, '..', '..', 'rianya-frontend')
+].find(d => { try { return fs.existsSync(path.join(d, 'index.html')); } catch(e) { return false; } });
+console.log('  Site dir:', siteDir || 'not found');
 if (siteDir) {
   const SEO = require('./seo');
   app.get('/meta-catalog.csv', async (req, res) => { try { res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=900' }).send(await require('./meta').catalogCSV()); } catch (e) { console.error('catalog', e.message); res.status(500).send('error'); } });
