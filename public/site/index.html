@@ -4347,7 +4347,7 @@ function sheetRowsToImport(aoa,X){
   const col=(re)=>head.findIndex(c=>re.test(c));
   const ci={sku:col(/^\s*sku/),q:col(/qty|quantity/),b:col(/batch/),m:col(/mfg|manufact/),x:col(/exp/),c:col(/cost/)};
   if(ci.q<0||ci.x<0)return {rows:[],errors:0,note:'The sheet needs Quantity and Expiry columns.'};
-  const clean=v=>String(v??'').replace(/[,\n\r]/g,'').trim();const money=v=>clean(v).replace(/^(?:?|rs\.?)\s*/i,'').replace(/\/-$/,'');
+  const clean=v=>String(v??'').replace(/[,\n\r]/g,'').trim();const money=v=>clean(v).replace(/^(?:₹|rs\.?)\s*/i,'').replace(/\/-$/,'');
   const lines=rows.slice(h+1).filter(r=>r.some(c=>String(c??'').trim()!=='')).map(r=>[clean(r[ci.sku]),clean(r[ci.q]),clean(ci.b>=0?r[ci.b]:''),normYM(ci.m>=0?r[ci.m]:'',X),normYM(r[ci.x],X),money(ci.c>=0?r[ci.c]:'')].join(','));
   return parseCSV(lines.join('\n'));
 }
