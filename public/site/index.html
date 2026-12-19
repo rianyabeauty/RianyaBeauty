@@ -3209,7 +3209,7 @@ html.bz-lock{overflow:hidden}
 .jg-fill .bz-lnk svg{width:16px;height:16px;flex:none}
 @media (hover:hover){.jg-fill .bz-lnk:hover{color:var(--cop2);border-bottom-color:var(--cop2)}}
 @media (max-width:900px){.jg-fill{min-height:0;padding:28px}}
-</style><style id="fixes">.bz-cn{position:relative!important;z-index:1!important;margin-top:4px!important;display:block!important}.bz-pt{position:relative!important;z-index:2!important}</style>
+</style><style id="fixes">.bz-cn{position:relative!important;z-index:1!important;margin-top:4px!important;display:block!important}.bz-pt{position:relative!important;z-index:2!important}<style id="fix-overlap">.bz-pt{margin-bottom:0!important;line-height:1.05!important}.bz-cn{position:static!important;display:block!important;margin-top:8px!important;font-style:italic;clear:both}</style></style>
 
 
 
@@ -6301,7 +6301,7 @@ const bzPills = (rowsK, dark) => `<div class="bz-pills ${dark ? 'dk' : ''}">${ar
 function vPhilB() {
   return `<section class="bz-ph"><div class="bz-wrap"><div class="rx-hero bz-rx"><div class="rx-txt">${crumbs(['', 'Our Philosophy'])}<p class="bz-k">Our philosophy</p><h1 class="bz-h1">${T('pp.h1a')} <em>${T('pp.h1b')}</em></h1><p class="bz-lede">${T('pp.text')}</p></div>${bzArt('pp.img', 'pp.img2', 'pp.chipk', 'pp.chipb')}</div></div></section>
   <section class="bz-sec bz-soft"><div class="bz-wrap">${H(T('pp.ak'), T('pp.ah'), T('pp.ae'), T('pp.at'))}
-    <div class="bz-steps">${STEPS.map((id, i) => `<a href="#${P[id].route}" data-rr><span class="n">0${i + 1}</span><span class="k">Step 0${i + 1} — ${STEPNM[id]}</span><b>${esc(P[id].name)}</b><p>${T(`p.${id}.concern`)}</p><span class="go">View product ${IC.arrow}</span></a>`).join('')}<div class="fut" data-rr><span class="n">04</span><span class="k">Step 04 — Protect</span><b>A future step</b><p>${T('ap.s4')}</p></div></div></div></section>
+    <div class="bz-steps">${STEPS.map((id, i) => `<a href="#${P[id].route}" data-rr><span class="n">0${i + 1}</span><span class="k">Step 0${i + 1} — ${STEPNM[id]}</span><b>${esc(P[id].name)}</b><p>${T(`p.${id}.concern`)}</p><span class="go">View product ${IC.arrow}</span></a>`).join('')}<div class="fut" data-rr><span class="n">04</span><span class="k">Step 04 &#8212; Protect</span><b>A future essential</b><p>SPF sun protection is coming. <a href="#home" data-scroll-news style="color:inherit;text-decoration:underline">Get early access</a></p></div></div></div></section>
   ${bzCols('pp.ik', 'pp.ih', 'pp.ie', 'pp.it')}
   <section class="bz-sec t1"><div class="bz-wrap">${H(T('pp.sk'), T('pp.sh'), T('pp.se'), '')}${bzPills('pp.std')}</div></section>
   <section class="bz-sec bz-dark"><div class="bz-wrap">${H(T('pp.xk'), T('pp.xh'), T('pp.xe'), '')}${bzPills('pp.exc', true)}</div></section>
