@@ -3209,7 +3209,7 @@ html.bz-lock{overflow:hidden}
 .jg-fill .bz-lnk svg{width:16px;height:16px;flex:none}
 @media (hover:hover){.jg-fill .bz-lnk:hover{color:var(--cop2);border-bottom-color:var(--cop2)}}
 @media (max-width:900px){.jg-fill{min-height:0;padding:28px}}
-</style>
+</style><style id="fixes">.bz-cn{position:relative!important;z-index:1!important;margin-top:4px!important;display:block!important}.bz-pt{position:relative!important;z-index:2!important}</style>
 
 
 
@@ -5883,7 +5883,7 @@ function bzFooter(route) {
       <div><h4>Explore</h4><a href="#shop">Shop</a><a href="#shop" data-filter-go="all">All products</a><a href="#sets">Shop sets</a><a href="#skin-edit">Skin Edit</a></div>
       <div><h4>About RIANYA</h4><a href="#philosophy">Our Philosophy</a><a href="#story">Our Story</a><a href="#ingredients">Ingredients</a>${extra.map(p => `<a href="#page-${slug(p.slug || p.title)}">${esc(p.title)}</a>`).join('')}</div>
       <div><h4>Discover</h4><a href="#journal">The Radiance Edit</a><a href="#care">FAQ</a><a href="#contact">Contact us</a></div>
-      <div><h4>Customer support</h4><a href="#track">Track order</a><a href="#account">Account &amp; orders</a><a href="#shipping-policy">Shipping policy</a><a href="#refund-policy">Returns &amp; replacements</a>${ct('ct.phone') ? `<a href="tel:${esc(String(ct('ct.phone')).replace(/[^\d+]/g,''))}">${IC.phone} ${T('ct.phone')}</a>` : ''}${(() => { const n = String(ct('ct.wa')||'').replace(/\D/g,'').slice(-10); return n.length===10 ? `<a href="https://wa.me/91${n}?text=${encodeURIComponent('Hi RIANYA! I have a question.')}" target="_blank" rel="noopener">${IC.wa} WhatsApp us</a>` : ''; })()}</div>
+      <div><h4>Customer support</h4><a href="#track">Track order</a><a href="#account">Account &amp; orders</a><a href="#shipping-policy">Shipping policy</a><a href="#refund-policy">Returns &amp; replacements</a>${ct('ct.phone') ? `<a href="tel:${esc(String(ct('ct.phone')).replace(/[^\d+]/g,''))}">${T('ct.phone')}</a>` : ''}${(() => { const n = String(ct('ct.wa')||'').replace(/\D/g,'').slice(-10); return n.length===10 ? `<a href="https://wa.me/91${n}?text=${encodeURIComponent('Hi RIANYA! I have a question.')}" target="_blank" rel="noopener">WhatsApp us</a>` : ''; })()}</div>
       <div><h4>Legal</h4><a href="#privacy">Privacy policy</a><a href="#terms">Terms of service</a></div>
     </div>
     <div class="bz-fpay">${['UPI', 'Visa', 'Mastercard', 'RuPay', 'Net banking', 'Wallets', 'COD'].map(x => `<span>${x}</span>`).join('')}<em>Secure payments by Cashfree</em></div>
@@ -5892,7 +5892,7 @@ function bzFooter(route) {
 }
 shell = function (route, content) {
   const waN = String(ct('ct.wa') || '').replace(/\D/g, '').slice(-10);
-  const waBtn = waN.length === 10 ? `<a class="bz-wa-float" href="https://wa.me/91${waN}?text=${encodeURIComponent('Hi RIANYA! I have a question.')}" target="_blank" rel="noopener" aria-label="Chat on WhatsApp">${IC.wa}<span>Ask a skin question</span></a>` : '';
+  const waBtn = waN.length === 10 ? `<a class="bz-wa-float" href="https://wa.me/91${waN}?text=${encodeURIComponent('Hi RIANYA! I have a question.')}" target="_blank" rel="noopener" aria-label="Chat on WhatsApp"><span>Ask a skin question</span></a>` : '';
   return `<div class="v2s bz">${bzNav(route)}<main class="bz-main bz-r-${esc(route.replace(/[^a-z0-9-]/g, ''))}">${content}</main>${bzFooter(route)}${waBtn}</div>`;
 };
 
@@ -5987,7 +5987,7 @@ function seBody() {
       ${card(r.primary, true)}
       ${r.pair ? `<div class="opt"><p class="bz-k">Pairs well with</p>${card(r.pair, false)}${r.set ? `<p class="mu sm">Prefer both? The ${setName(r.set)} is ${inr(B[r.set].price)}, saving ${inr(sepTotal(r.set) - B[r.set].price)}. <button class="bz-tl" data-add="${r.set}">Add the set</button></p>` : ''}</div>` : ''}
       ${r.sun ? `<p class="bz-note">☀ ${T('q.sun')}</p>` : ''}
-      <div class="row"><button class="bz-btn gh sm" data-senav="reset">Start again</button><a class="bz-btn gh sm" target="_blank" rel="noopener" href="${wa('My RIANYA Skin Edit: begin with ' + p.name + (r.pair ? ', pairs well with ' + P[r.pair].name : '') + ' · rianya.in')}">${IC.wa} Save to WhatsApp</a></div></div>`;
+      <div class="row"><button class="bz-btn gh sm" data-senav="reset">Start again</button><a class="bz-btn gh sm" target="_blank" rel="noopener" href="${wa('My RIANYA Skin Edit: begin with ' + p.name + (r.pair ? ', pairs well with ' + P[r.pair].name : '') + ' · rianya.in')}">Save to WhatsApp</a></div></div>`;
   }
   const [k, q, sub, opts, max] = SEQ[SE.i], val = SE[k];
   const ok = max ? SE.focus.length > 0 : !!val;
@@ -6067,7 +6067,7 @@ vHomeV2 = function () {
 
   <section class="bz-sec bz-soft"><div class="bz-wrap">${H(T('ap.eyebrow'), T('ap.h2a'), T('ap.h2b'), T('ap.text'), `<a class="bz-tl" href="#shop">${T('ap.cta')} →</a>`)}
     <div class="bz-steps">${STEPS.map((id, i) => `<a href="#${P[id].route}" data-rr><span class="n">0${i + 1}</span><span class="k">Step 0${i + 1} — ${STEPNM[id]}</span><b>${esc(P[id].name)}</b><p>${T('ap.s' + (i + 1))}</p><span class="go">View product ${IC.arrow}</span></a>`).join('')}</div>
-    <p class="mu sm" style="margin-top:16px">Step 04 · SPF — coming soon. <a href="#home" data-scroll-news>Join the list for early access.</a></p>
+    <div class="bz-steps__fut" style="border:1px dashed #DAD6CB;border-radius:16px;padding:22px;display:grid;gap:10px;background:transparent"><span style="font-family:var(--serif,Georgia,serif);font-size:52px;line-height:1;color:#DAD6CB">04</span><span style="font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--mut,#6B705F)">Step 04 — Protect</span><b style="font-family:var(--serif,Georgia,serif);font-size:24px">SPF — Coming soon</b><p style="color:var(--soft,#4C5340);font-size:14.5px;margin:0">Being thoughtfully developed. <a href="#home" data-scroll-news style="color:inherit;text-decoration:underline">Join the list for early access.</a></p></div>
   </div></section>
 
   ${(() => {
@@ -6150,12 +6150,7 @@ function vPDPB(id) {
       <p class="mu sm">Inclusive of all taxes · <span style="color:var(--cop)">pay online &amp; save 5% → ${inr(prepaidPrice)}</span></p>
       <div class="bz-tags">${arr(`p.${id}.claims`).map(c => `<span>${esc(c)}</span>`).join('')}</div>
       ${qty}
-      <div class="bz-pdp-trust">
-        <span>${IC.truck}<span>Free shipping ₹899+</span></span>
-        <span>${IC.chk}<span>Dispatch in 24h</span></span>
-        <span>${IC.lock}<span>Secure Cashfree payment</span></span>
-        <span>${IC.ret}<span>Free replacement if damaged</span></span>
-      </div>
+      <div class="bz-pdp-trust"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><path d="M2 6h11v10H2zM13 9h5l3 3v4h-8"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>Free shipping &#8377;899+</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="16" height="16"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Dispatch in 24h</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>Secure Cashfree payment</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><path d="M4 9h12a4 4 0 0 1 0 8H9"/><path d="M8 5 4 9l4 4"/></svg><span>Free replacement if damaged</span></span></div>
       <form class="bz-pin" data-form="pin"><input id="pinIn" inputmode="numeric" maxlength="6" placeholder="Pincode for delivery estimate" aria-label="Pincode"><button>Check</button></form><div class="mu sm" id="pinOut" hidden></div>
       ${upsellBundle && upsellOther && P[upsellOther] ? `<div class="bz-upsell"><img src="${pImgs(upsellOther)[0]}" alt=""><div><b>Complete the routine</b><small>Add ${esc(P[upsellOther].name.replace('RIANYA ',''))} · ${inr(P[upsellOther].price)}${upsellSaving > 0 ? ` · save ${inr(upsellSaving)} as a duo` : ''}</small></div><button class="bz-btn gh sm" data-add="${upsellBundle}">Add duo</button></div>` : ''}
       ${wish}`;
@@ -6278,7 +6273,7 @@ function vContactB() {
     ct('ct.hours') && [IC.clock, 'Support hours', T('ct.hours')],
     [IC.pin, T('biz.name'), `${T('biz.addr')}${ct('biz.gstin') ? `<br><small>GSTIN ${T('biz.gstin')}</small>` : ''}`]
   ].filter(Boolean);
-  const waLink = waN.length === 10 ? `<a class="bz-btn bz-wa-cta" href="https://wa.me/91${waN}?text=${encodeURIComponent('Hi RIANYA! I have a question.')}" target="_blank" rel="noopener">${IC.wa} Ask on WhatsApp</a>` : '';
+  const waLink = waN.length === 10 ? `<a class="bz-btn bz-wa-cta" href="https://wa.me/91${waN}?text=${encodeURIComponent('Hi RIANYA! I have a question.')}" target="_blank" rel="noopener">Ask on WhatsApp</a>` : '';
   return `<section class="bz-ph"><div class="bz-wrap">${crumbs(['', 'Contact'])}<h1 class="bz-h1">${T('ct.h1')}</h1><p class="bz-lede">${T('ct.text')}</p>${waLink}</div></section>
   <section class="bz-sec t0"><div class="bz-wrap bz-ctg"><div class="bz-cti">${info.map(([ic, k, v]) => `<div>${ic}<span><small>${k}</small>${v}</span></div>`).join('')}
       <a class="bz-tl" href="#care">Read the FAQ →</a></div>
