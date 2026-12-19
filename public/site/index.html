@@ -7060,7 +7060,7 @@ render = function (k) {
 };
 liveInit();
 
-render();
+try { render(); } catch(e) { console.error('RIANYA render error:', e); document.getElementById('app').innerHTML = '<div style="display:grid;place-items:center;min-height:100vh;font-family:sans-serif;padding:40px;text-align:center"><div><img src="assets/img/33470e6992.jpg" alt="RIANYA" style="width:160px;border-radius:12px;margin-bottom:24px"><h2 style="font-size:22px;margin:0 0 12px">RIANYA Beauty &amp; Lifestyle</h2><p style="color:#666;margin:0 0 24px">We\'re loading. Please refresh the page.</p><a href="/" style="background:#4C5340;color:#fff;padding:12px 28px;border-radius:999px;text-decoration:none;font-size:14px;font-weight:600">Refresh</a></div></div>'; }
 })();
 
 </script>
