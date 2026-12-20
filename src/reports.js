@@ -177,8 +177,8 @@ function series(list, from, to, bucket) {
   return keys.map(k => ({ k, total: round(m[k].total), orders: m[k].orders, net: round(m[k].net) }));
 }
 
-function byProduct(list) {
-  const { byId } = S.catalog();
+async function byProduct(list) {
+  const { byId } = await S.catalog();
   const m = {};
   list.forEach(o => {
     const shareBase = o.subtotal || 1;
@@ -316,7 +316,7 @@ async function overview(q) {
   const all = await allValidOrders();
   const cur = await ordersIn(R.from, R.to);
   const out = { range: R, bucket, kpi: await kpis(cur, all, R.to), breakdown: await breakdown(cur), series: series(cur, R.from, R.to, bucket),
-    products: byProduct(cur), payments: byPayment(cur), states: byState(cur).slice(0, 10), funnel: await funnel(R.from, R.to), traffic: await traffic(R.from, R.to),
+    products: await byProduct(cur), payments: byPayment(cur), states: byState(cur).slice(0, 10), funnel: await funnel(R.from, R.to), traffic: await traffic(R.from, R.to),
     visitorLocations: await sql.unsafe(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits, SUM(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) carts, SUM(CASE WHEN type='purchase' THEN 1 ELSE 0 END) orders FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY country ORDER BY visits DESC LIMIT 10`, [R.from, R.to]),
     visitorCities: await sql.unsafe(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`, [R.from, R.to]) };
   if (R.cmp) {
@@ -350,7 +350,7 @@ async function home() {
 
 /* ---------- inventory intelligence ---------- */
 async function inventory() {
-  const { list } = S.catalog();
+  const { list } = await S.catalog();
   const sold = {};
   const soldRows = await sql.unsafe("SELECT product_id, -SUM(qty) u FROM stock_moves WHERE qty<0 AND reason LIKE 'Order %' AND at >= NOW() - INTERVAL '30 days' GROUP BY product_id", []);
   soldRows.forEach(r => { sold[r.product_id] = r.u; });
@@ -472,7 +472,7 @@ async function gst(q) {
 /* ---------- true profit per order ---------- */
 async function profit(q) {
   const R = range(q), c = await cfg();
-  const { byId } = S.catalog();
+  const { byId } = await S.catalog();
   const list = await ordersIn(R.from, R.to);
   const costOf = i => { const p = byId[i.id]; if (!p) return 0; if (p.kind === 'set') return (p.items || []).reduce((s, k) => s + ((byId[k] && byId[k].cost) || 0), 0) * i.q; return (p.cost || 0) * i.q; };
   const missingCost = Object.values(byId).filter(p => p.kind === 'product' && !(p.cost > 0)).map(p => p.name);
@@ -521,7 +521,7 @@ async function runReport(id, q) {
   const C = (key, label, type) => ({ key, label, type: type || 'text' });
   switch (id) {
     case 'sales-over-time': { const s = series(await ordersIn(R.from, R.to), R.from, R.to, bucketOf(R.n)); return T([C('k', 'Period'), C('orders', 'Orders', 'int'), C('net', 'Net sales', 'inr'), C('total', 'Total sales', 'inr')], s, { chart: { type: 'line', x: 'k', y: 'total' } }); }
-    case 'sales-by-product': return T([C('name', 'Product'), C('units', 'Units', 'int'), C('gross', 'Gross sales', 'inr'), C('discounts', 'Discounts', 'inr'), C('reversals', 'Returns/RTO', 'inr'), C('net', 'Net sales', 'inr')], byProduct(await ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'name', y: 'net' } });
+    case 'sales-by-product': return T([C('name', 'Product'), C('units', 'Units', 'int'), C('gross', 'Gross sales', 'inr'), C('discounts', 'Discounts', 'inr'), C('reversals', 'Returns/RTO', 'inr'), C('net', 'Net sales', 'inr')], await byProduct(await ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'name', y: 'net' } });
     case 'sales-breakdown': { const b = await breakdown(await ordersIn(R.from, R.to)); return T([C('label', 'Line'), C('value', 'Amount', 'inr')], [
       { label: 'Gross sales', value: b.gross }, { label: '− Code discounts', value: -b.coupon }, { label: '− Prepaid discounts', value: -b.prepaid }, { label: '− Returns, RTO & cancellations', value: -b.reversals },
       { label: '= Net sales', value: b.net }, { label: '+ Shipping charges', value: b.shipping }, { label: '+ COD fees', value: b.codFees }, { label: '= Total sales', value: b.total }, { label: 'of which GST (included)', value: b.gst }]); }
@@ -630,7 +630,7 @@ async function daily(dayIn) {
   const prevDay = addDays(day, -1), pb = await breakdown(await ordersIn(prevDay, prevDay));
   const kept = list.filter(o => !REVERSED.includes(o.status));
   const cod = kept.filter(o => o.pay_method === 'cod').length, prepaid = kept.length - cod;
-  const prods = byProduct(list).filter(p => p.net > 0);
+  const prods = (await byProduct(list)).filter(p => p.net > 0);
   const ex = await expenseSummary(day, day);
   const monthFrom = day.slice(0, 8) + '01';
   const mb = await breakdown(await ordersIn(monthFrom, day)), mex = await expenseSummary(monthFrom, day);
