@@ -53,11 +53,11 @@ r.post('/password', async (req, res) => {
 r.get('/summary', async (req, res, next) => {
   try {
     const paid = "status NOT IN ('pending_payment','payment_failed','cancelled')";
-    const today = (await sql.unsafe(`SELECT COUNT(*) n, COALESCE(SUM(total),0) s FROM orders WHERE ${paid} AND (created_at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date = CURRENT_DATE AT TIME ZONE 'Asia/Kolkata'`))[0];
-    const d30 = (await sql.unsafe(`SELECT COUNT(*) n, COALESCE(SUM(total),0) s FROM orders WHERE ${paid} AND created_at >= NOW() - INTERVAL '30 days'`))[0];
-    const all = (await sql.unsafe(`SELECT COUNT(*) n, COALESCE(SUM(total),0) s FROM orders WHERE ${paid}`))[0];
+    const today = (await sql.query(`SELECT COUNT(*) n, COALESCE(SUM(total),0) s FROM orders WHERE ${paid} AND (created_at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date = (NOW() AT TIME ZONE 'Asia/Kolkata')::date`))[0];
+    const d30 = (await sql.query(`SELECT COUNT(*) n, COALESCE(SUM(total),0) s FROM orders WHERE ${paid} AND created_at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days')::TEXT`))[0];
+    const all = (await sql.query(`SELECT COUNT(*) n, COALESCE(SUM(total),0) s FROM orders WHERE ${paid}`))[0];
     const toShip = parseInt((await sql`SELECT COUNT(*) n FROM orders WHERE status IN ('confirmed','packed')`)[0].n);
-    const daily = await sql.unsafe(`SELECT (created_at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date d, COUNT(*) n, SUM(total) s FROM orders WHERE ${paid} AND created_at >= NOW() - INTERVAL '30 days' GROUP BY d ORDER BY d`);
+    const daily = await sql.query(`SELECT (created_at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date::TEXT d, COUNT(*) n, SUM(total) s FROM orders WHERE ${paid} AND created_at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days')::TEXT GROUP BY d ORDER BY d`);
     const { list } = await S.catalog();
     const low = list.filter(p => p.kind === 'product' && p.stock <= p.reorder_level).map(p => ({ id: p.id, name: p.name, stock: p.stock, reorder: p.reorder_level }));
     const unread = parseInt((await sql`SELECT COUNT(*) n FROM messages WHERE handled=0`)[0].n);

@@ -2,10 +2,13 @@
 /* PostgreSQL (Neon) database layer.
    Replaces better-sqlite3. All queries are now async.
    Set DATABASE_URL in .env to your Neon connection string. */
-const { neon, neonConfig } = require('@neondatabase/serverless');
+const { neon, neonConfig, types } = require('@neondatabase/serverless');
 const ws = require('ws');
 
 neonConfig.webSocketConstructor = ws;
+
+/* COUNT() and SUM(integer) are BIGINT, which the driver returns as strings. Read them as numbers. */
+types.setTypeParser(20, Number);
 
 if (!process.env.DATABASE_URL) {
   console.error('ERROR: DATABASE_URL environment variable is not set.');
@@ -18,7 +21,7 @@ const sql = neon(process.env.DATABASE_URL || 'postgresql://localhost/rianya');
 async function exec(statement) {
   const stmts = statement.split(';').map(s => s.trim()).filter(s => s.length > 0);
   for (const s of stmts) {
-    await sql.unsafe(s);
+    await sql.query(s);
   }
 }
 

@@ -108,10 +108,10 @@ const REVERSED = ['cancelled', 'returned', 'rto'];
 const round = n => Math.round(n * 100) / 100;
 
 async function ordersIn(from, to) {
-  const rows = await sql.unsafe(`SELECT * FROM orders WHERE ${VALID} AND ${istDay} BETWEEN $1 AND $2 ORDER BY created_at`, [from, to]);
+  const rows = await sql.query(`SELECT * FROM orders WHERE ${VALID} AND ${istDay} BETWEEN $1 AND $2 ORDER BY created_at`, [from, to]);
   return rows.map(o => ({ ...o, items: JSON.parse(o.items), state: o.state || stateOf(o.pincode), day: ymd(new Date(o.created_at.replace(' ', 'T') + 'Z')) }));
 }
-const allValidOrders = async () => await sql.unsafe(`SELECT id, created_at, customer_phone, customer_name, total, status, pay_method, city, pincode FROM orders WHERE ${VALID} ORDER BY created_at`, []);
+const allValidOrders = async () => await sql.query(`SELECT id, created_at, customer_phone, customer_name, total, status, pay_method, city, pincode FROM orders WHERE ${VALID} ORDER BY created_at`, []);
 
 /* Shopify-style sales breakdown, adapted for India (GST-inclusive prices, COD fee) */
 async function breakdown(list) {
@@ -215,17 +215,17 @@ function byState(list) {
 
 /* ---------- traffic & funnel from storefront events ---------- */
 async function funnel(from, to) {
-  const sessRow = await sql.unsafe(`SELECT COUNT(DISTINCT sid) n FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2`, [from, to]);
+  const sessRow = await sql.query(`SELECT COUNT(DISTINCT sid) n FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2`, [from, to]);
   const sessions = sessRow[0].n;
   const step = async t => {
-    const r = await sql.unsafe(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type=$1 AND (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2 AND $3`, [t, from, to]);
+    const r = await sql.query(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type=$1 AND (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2 AND $3`, [t, from, to]);
     return r[0].n;
   };
   const cart = await step('add_to_cart'), checkout = await step('begin_checkout'), purchased = await step('purchase');
   return { sessions, cart, checkout, purchased };
 }
 async function traffic(from, to) {
-  const rows = await sql.unsafe(`SELECT sid, MIN(at) first, ref, utm_source, utm_medium, device, MAX(CASE WHEN type='purchase' THEN 1 ELSE 0 END) bought FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY sid, ref, utm_source, utm_medium, device`, [from, to]);
+  const rows = await sql.query(`SELECT sid, MIN(at) first, ref, utm_source, utm_medium, device, MAX(CASE WHEN type='purchase' THEN 1 ELSE 0 END) bought FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY sid, ref, utm_source, utm_medium, device`, [from, to]);
   const src = r => {
     const u = (r.utm_source || '').toLowerCase(), f = (r.ref || '').toLowerCase();
     if (/insta/.test(u + f)) return 'Instagram';
@@ -258,13 +258,13 @@ function srcOf(r) {
 /* ---------- live tracking (for admin, refreshes every few seconds) ---------- */
 async function live() {
   const g = async (q, ...a) => {
-    const r = await sql.unsafe(q, a);
+    const r = await sql.query(q, a);
     return Number(r[0].n);
   };
   const td = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); // today in IST
   const W = "(at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date=$1";
-  const online = await g("SELECT COUNT(DISTINCT sid) n FROM events WHERE at >= NOW() - INTERVAL '5 minutes'");
-  const online15 = await g("SELECT COUNT(DISTINCT sid) n FROM events WHERE at >= NOW() - INTERVAL '15 minutes'");
+  const online = await g("SELECT COUNT(DISTINCT sid) n FROM events WHERE at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '5 minutes')::TEXT");
+  const online15 = await g("SELECT COUNT(DISTINCT sid) n FROM events WHERE at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '15 minutes')::TEXT");
   const today = {
     visits: await g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE ${W}`, td),
     views: await g(`SELECT COUNT(*) n FROM events WHERE type='page_view' AND ${W}`, td),
@@ -275,7 +275,7 @@ async function live() {
     checkouts: await g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type='begin_checkout' AND ${W}`, td),
     purchases: await g(`SELECT COUNT(DISTINCT sid) n FROM events WHERE type='purchase' AND ${W}`, td)
   };
-  const rows = await sql.unsafe(`SELECT sid, ref, utm_source us, utm_medium um,
+  const rows = await sql.query(`SELECT sid, ref, utm_source us, utm_medium um,
       MAX(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) cart,
       MAX(CASE WHEN type='remove_from_cart' THEN 1 ELSE 0 END) rm,
       MAX(CASE WHEN type='purchase' THEN 1 ELSE 0 END) bought
@@ -283,15 +283,15 @@ async function live() {
   const m = {};
   rows.forEach(r => { const k = srcOf({ utm_source: r.us, utm_medium: r.um, ref: r.ref }); const x = m[k] || (m[k] = { source: k, visits: 0, carts: 0, removed: 0, orders: 0 }); x.visits++; if (r.cart) x.carts++; if (r.rm) x.removed++; if (r.bought) x.orders++; });
   const sources = Object.values(m).sort((a, b) => b.visits - a.visits);
-  const locations = await sql.unsafe(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits,
+  const locations = await sql.query(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits,
       SUM(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) carts,
       SUM(CASE WHEN type='purchase' THEN 1 ELSE 0 END) orders
       FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date=$1 GROUP BY country ORDER BY visits DESC LIMIT 10`, [td]);
-  const cities = await sql.unsafe(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits
+  const cities = await sql.query(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits
       FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date=$1 AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`, [td]);
-  const pnRows = await sql.unsafe('SELECT id, name FROM products', []);
+  const pnRows = await sql.query('SELECT id, name FROM products', []);
   const PN = Object.fromEntries(pnRows.map(p => [p.id, p.name]));
-  const feedRows = await sql.unsafe(`SELECT type, product, path, ref, utm_source us, utm_medium um, device, at, country, city, substr(sid,1,4) sid
+  const feedRows = await sql.query(`SELECT type, product, path, ref, utm_source us, utm_medium um, device, at, country, city, substr(sid,1,4) sid
       FROM events ORDER BY id DESC LIMIT 40`, []);
   const feed = feedRows.map(e => ({
     type: e.type, product: e.product, pname: e.product ? (PN[e.product] || e.product) : '', path: e.path, device: e.device, at: e.at, sid: e.sid,
@@ -303,12 +303,12 @@ async function live() {
 
 /* ---------- abandoned checkouts (contact captured, order not placed) ---------- */
 async function abandoned() {
-  const pnRows = await sql.unsafe('SELECT id, name FROM products', []);
+  const pnRows = await sql.query('SELECT id, name FROM products', []);
   const PN = Object.fromEntries(pnRows.map(p => [p.id, p.name]));
-  const rows = await sql.unsafe("SELECT id, sid, name, phone, email, address, city, pincode, items, total, created_at, updated_at FROM draft_checkouts WHERE status='open' AND (phone IS NOT NULL AND phone!='' OR email IS NOT NULL AND email!='') ORDER BY updated_at DESC LIMIT 200", []);
+  const rows = await sql.query("SELECT id, sid, name, phone, email, address, city, pincode, items, total, created_at, updated_at FROM draft_checkouts WHERE status='open' AND (phone IS NOT NULL AND phone!='' OR email IS NOT NULL AND email!='') ORDER BY updated_at DESC LIMIT 200", []);
   return rows.map(r => { let items = []; try { items = JSON.parse(r.items || '[]'); } catch (e) { } return Object.assign({}, r, { items: items.map(i => ({ id: i.id, q: i.q, name: PN[i.id] || i.id })) }); });
 }
-async function dismissDraft(id) { try { await sql.unsafe('DELETE FROM draft_checkouts WHERE id=$1', [id]); } catch (e) { } return { ok: true }; }
+async function dismissDraft(id) { try { await sql.query('DELETE FROM draft_checkouts WHERE id=$1', [id]); } catch (e) { } return { ok: true }; }
 
 /* ---------- overview (dashboard) ---------- */
 async function overview(q) {
@@ -317,8 +317,8 @@ async function overview(q) {
   const cur = await ordersIn(R.from, R.to);
   const out = { range: R, bucket, kpi: await kpis(cur, all, R.to), breakdown: await breakdown(cur), series: series(cur, R.from, R.to, bucket),
     products: await byProduct(cur), payments: byPayment(cur), states: byState(cur).slice(0, 10), funnel: await funnel(R.from, R.to), traffic: await traffic(R.from, R.to),
-    visitorLocations: await sql.unsafe(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits, SUM(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) carts, SUM(CASE WHEN type='purchase' THEN 1 ELSE 0 END) orders FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY country ORDER BY visits DESC LIMIT 10`, [R.from, R.to]),
-    visitorCities: await sql.unsafe(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`, [R.from, R.to]) };
+    visitorLocations: await sql.query(`SELECT COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits, SUM(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) carts, SUM(CASE WHEN type='purchase' THEN 1 ELSE 0 END) orders FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY country ORDER BY visits DESC LIMIT 10`, [R.from, R.to]),
+    visitorCities: await sql.query(`SELECT NULLIF(city,'') city, COALESCE(NULLIF(country,''),'Unknown') country, COUNT(DISTINCT sid) visits FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`, [R.from, R.to]) };
   if (R.cmp) {
     const prev = await ordersIn(R.cmp.from, R.cmp.to);
     out.prev = { kpi: await kpis(prev, all, R.cmp.to), breakdown: await breakdown(prev), series: series(prev, R.cmp.from, R.cmp.to, bucket), funnel: await funnel(R.cmp.from, R.cmp.to) };
@@ -328,7 +328,7 @@ async function overview(q) {
 
 /* ---------- home: things that need attention now ---------- */
 async function home() {
-  const one = async (q, ...a) => (await sql.unsafe(q, a))[0];
+  const one = async (q, ...a) => (await sql.query(q, a))[0];
   const today = ymd(new Date());
   const t = await ordersIn(today, today), y = await ordersIn(addDays(today, -1), addDays(today, -1));
   const toPack = (await one("SELECT COUNT(*) n FROM orders WHERE status='confirmed'")).n;
@@ -337,10 +337,10 @@ async function home() {
   const packed = (await one("SELECT COUNT(*) n FROM orders WHERE status='packed'")).n;
   const inTransit = (await one("SELECT COUNT(*) n FROM orders WHERE status IN ('shipped','out_for_delivery')")).n;
   const stuck = (await one("SELECT COUNT(*) n FROM orders WHERE status IN ('shipped','out_for_delivery') AND created_at < (NOW() - INTERVAL '8 days')::TEXT")).n;
-  const abandonedCandidates = await sql.unsafe("SELECT id, customer_name, customer_phone, total, created_at, status FROM orders WHERE status IN ('pending_payment','payment_failed') AND created_at > (NOW() - INTERVAL '24 hours')::TEXT ORDER BY created_at DESC LIMIT 20", []);
+  const abandonedCandidates = await sql.query("SELECT id, customer_name, customer_phone, total, created_at, status FROM orders WHERE status IN ('pending_payment','payment_failed') AND created_at > (NOW() - INTERVAL '24 hours')::TEXT ORDER BY created_at DESC LIMIT 20", []);
   const abandonedList = [];
   for (const o of abandonedCandidates) {
-    const check = await sql.unsafe("SELECT 1 FROM orders WHERE customer_phone=$1 AND status NOT IN ('pending_payment','payment_failed') AND created_at >= $2", [o.customer_phone, o.created_at]);
+    const check = await sql.query("SELECT 1 FROM orders WHERE customer_phone=$1 AND status NOT IN ('pending_payment','payment_failed') AND created_at >= $2", [o.customer_phone, o.created_at]);
     if (!check.length) abandonedList.push(o);
   }
   const unread = (await one('SELECT COUNT(*) n FROM messages WHERE handled=0')).n;
@@ -352,10 +352,10 @@ async function home() {
 async function inventory() {
   const { list } = await S.catalog();
   const sold = {};
-  const soldRows = await sql.unsafe("SELECT product_id, -SUM(qty) u FROM stock_moves WHERE qty<0 AND reason LIKE 'Order %' AND at >= NOW() - INTERVAL '30 days' GROUP BY product_id", []);
+  const soldRows = await sql.query("SELECT product_id, -SUM(qty) u FROM stock_moves WHERE qty<0 AND reason LIKE 'Order %' AND at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days')::TEXT GROUP BY product_id", []);
   soldRows.forEach(r => { sold[r.product_id] = r.u; });
   const back = {};
-  const backRows = await sql.unsafe("SELECT product_id, SUM(qty) u FROM stock_moves WHERE qty>0 AND (reason LIKE 'Cancelled %' OR reason LIKE 'Returned %' OR reason LIKE 'RTO %') AND at >= NOW() - INTERVAL '30 days' GROUP BY product_id", []);
+  const backRows = await sql.query("SELECT product_id, SUM(qty) u FROM stock_moves WHERE qty>0 AND (reason LIKE 'Cancelled %' OR reason LIKE 'Returned %' OR reason LIKE 'RTO %') AND at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days')::TEXT GROUP BY product_id", []);
   backRows.forEach(r => { back[r.product_id] = r.u; });
   return list.filter(p => p.kind === 'product').map(p => {
     const u30 = Math.max(0, (sold[p.id] || 0) - (back[p.id] || 0));
@@ -408,7 +408,7 @@ async function customers() {
 async function discounts(q) {
   const R = range(q);
   const list = await ordersIn(R.from, R.to);
-  const codes = await sql.unsafe('SELECT * FROM coupons ORDER BY code', []);
+  const codes = await sql.query('SELECT * FROM coupons ORDER BY code', []);
   const m = Object.fromEntries(codes.map(c => [c.code, { ...c, used: 0, revenue: 0, given: 0 }]));
   list.forEach(o => { if (!o.coupon) return; const x = m[o.coupon] || (m[o.coupon] = { code: o.coupon, percent: null, active: 0, used: 0, revenue: 0, given: 0 }); x.used++; if (!REVERSED.includes(o.status)) x.revenue += o.total; x.given += o.discount; });
   const noCode = list.filter(o => !o.coupon);
@@ -424,7 +424,7 @@ async function delivery(q) {
   const ship = [], deliver = [];
   const pins = {};
   for (const o of list) {
-    const evRows = await sql.unsafe('SELECT status, MIN(at) at FROM order_events WHERE order_id=$1 GROUP BY status', [o.id]);
+    const evRows = await sql.query('SELECT status, MIN(at) at FROM order_events WHERE order_id=$1 GROUP BY status', [o.id]);
     const e = Object.fromEntries(evRows.map(x => [x.status, x.at]));
     if (e.shipped) ship.push(h(o.created_at, e.shipped));
     if (e.shipped && e.delivered) deliver.push(h(e.shipped, e.delivered) / 24);
@@ -487,7 +487,7 @@ async function profit(q) {
     ship += c.ship_cost;
     if (o.pay_method === 'cod') codCost += c.cod_cost; else gateway += o.total * c.gateway_pct / 100;
   });
-  const other = await sql.unsafe(`SELECT category, SUM(amount) amt FROM expenses WHERE day BETWEEN $1 AND $2 AND category NOT IN ('Stock purchase','Courier & shipping') GROUP BY category ORDER BY amt DESC`, [R.from, R.to]);
+  const other = await sql.query(`SELECT category, SUM(amount) amt FROM expenses WHERE day BETWEEN $1 AND $2 AND category NOT IN ('Stock purchase','Courier & shipping') GROUP BY category ORDER BY amt DESC`, [R.from, R.to]);
   const otherTotal = other.reduce((t, x) => t + x.amt, 0);
   const profitVal = revenue - cogs - ship - gateway - codCost - rtoLoss - otherTotal;
   return { range: R, settings: c, missingCost, revenueExGst: round(revenue), gst: round(gstAmt), cogs: round(cogs), shipping: round(ship), gateway: round(gateway), codCost: round(codCost), rtoLoss: round(rtoLoss), otherExpenses: round(otherTotal), otherByCat: other.map(x => ({ category: x.category, amount: round(x.amt) })),
@@ -545,7 +545,7 @@ async function runReport(id, q) {
     case 'daily-pl': {
       const list = await ordersIn(R.from, R.to);
       const ex = {};
-      const exRows = await sql.unsafe('SELECT day, SUM(amount) a FROM expenses WHERE day BETWEEN $1 AND $2 GROUP BY day', [R.from, R.to]);
+      const exRows = await sql.query('SELECT day, SUM(amount) a FROM expenses WHERE day BETWEEN $1 AND $2 GROUP BY day', [R.from, R.to]);
       exRows.forEach(x => { ex[x.day] = x.a; });
       const rows = [];
       for (let d = R.from; d <= R.to; d = addDays(d, 1)) { const b = await breakdown(list.filter(o => o.day === d)); rows.push({ day: d, orders: b.orders, sales: b.total, expenses: round(ex[d] || 0), net: round(b.total - (ex[d] || 0)) }); }
@@ -600,11 +600,11 @@ async function logEvent(b) {
   if (ip && !g) resolveGeo(ip, b.hc);
   return true;
 }
-async function pruneEvents() { await sql.unsafe("DELETE FROM events WHERE at < (NOW() - INTERVAL '30 days')::TEXT", []); }
+async function pruneEvents() { await sql.query("DELETE FROM events WHERE at < (NOW() - INTERVAL '30 days')::TEXT", []); }
 
 /* ---------- expenses ---------- */
 const EXP_CATS = ['Ads & marketing', 'Influencers', 'Packaging', 'Courier & shipping', 'Stock purchase', 'Salaries', 'Rent & utilities', 'Software & tools', 'Other'];
-async function listExpenses(from, to) { return await sql.unsafe('SELECT * FROM expenses WHERE day BETWEEN $1 AND $2 ORDER BY day DESC, id DESC', [from, to]); }
+async function listExpenses(from, to) { return await sql.query('SELECT * FROM expenses WHERE day BETWEEN $1 AND $2 ORDER BY day DESC, id DESC', [from, to]); }
 async function addExpense(b) {
   const day = parseDay(b.day) || ymd(new Date());
   const category = EXP_CATS.includes(b.category) ? b.category : 'Other';
@@ -615,9 +615,9 @@ async function addExpense(b) {
   const r = await sql`INSERT INTO expenses (day,category,amount,note,paid_via) VALUES (${day},${category},${amount},${note},${via}) RETURNING id`;
   return { id: r[0].id };
 }
-async function delExpense(id) { await sql.unsafe('DELETE FROM expenses WHERE id=$1', [Number(id)]); }
+async function delExpense(id) { await sql.query('DELETE FROM expenses WHERE id=$1', [Number(id)]); }
 async function expenseSummary(from, to) {
-  const byCat = (await sql.unsafe('SELECT category, COUNT(*) entries, SUM(amount) amount FROM expenses WHERE day BETWEEN $1 AND $2 GROUP BY category ORDER BY amount DESC', [from, to])).map(x => ({ ...x, amount: round(x.amount) }));
+  const byCat = (await sql.query('SELECT category, COUNT(*) entries, SUM(amount) amount FROM expenses WHERE day BETWEEN $1 AND $2 GROUP BY category ORDER BY amount DESC', [from, to])).map(x => ({ ...x, amount: round(x.amount) }));
   return { total: round(byCat.reduce((t, x) => t + x.amount, 0)), byCat };
 }
 

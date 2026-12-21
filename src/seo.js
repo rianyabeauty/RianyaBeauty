@@ -74,7 +74,7 @@ async function productRow(id) {
 }
 async function reviewStats(id) {
   try {
-    const r = (await sql`SELECT COUNT(*) n, AVG(stars) a FROM reviews WHERE status='approved' AND product_id=${id}`)[0];
+    const r = (await sql`SELECT COUNT(*) n, AVG(stars) a FROM reviews WHERE status='approved' AND product=${id}`)[0];
     return r && r.n ? { n: r.n, a: Math.round(r.a * 10) / 10 } : null;
   } catch (e) { return null; }
 }

@@ -31,8 +31,8 @@ async function lookup(orderId, phone) {
   const o = rows[0];
   if (!o || normPhone(o.customer_phone) !== ph) throw err('We could not find an order with this ID and mobile number.', 404);
   if (!OK_STATUS.includes(o.status)) throw err('You can review once your order has been shipped. Please try again after it reaches you.');
-  const doneRows = await sql`SELECT product_id FROM reviews WHERE order_id=${id}`;
-  const done = new Set(doneRows.map(r => r.product_id));
+  const doneRows = await sql`SELECT product FROM reviews WHERE order_id=${id}`;
+  const done = new Set(doneRows.map(r => r.product));
   const prods = await orderProducts(o);
   const list = await Promise.all(prods.map(async p => ({ id: p, name: await productName(p), done: done.has(p) })));
   if (!list.length) throw err('This order has no product we can take a review for.');
@@ -49,18 +49,18 @@ async function submit(b) {
   const text = clean(b.text, 800);
   if (text.length < 15) throw err('Please write a few words (at least 15 characters) about your experience.');
   const name = clean(b.name, 40) || L.name, city = clean(b.city, 40) || clean(L.city, 40);
-  await sql`INSERT INTO reviews (product_id,order_id,stars,name,city,text) VALUES (${pid},${L.order},${stars},${name},${city},${text})`;
+  await sql`INSERT INTO reviews (product,order_id,stars,name,city,text) VALUES (${pid},${L.order},${stars},${name},${city},${text})`;
   return { ok: true };
 }
 
 async function approved() {
-  const rows = await sql`SELECT id,product_id,stars,name,city,text,at FROM reviews WHERE status='approved' ORDER BY id DESC LIMIT 200`;
-  return await Promise.all(rows.map(async r => ({ id: r.id, product: r.product_id, productName: await productName(r.product_id), stars: r.stars, name: r.name, city: r.city || '', text: r.text, date: r.at ? r.at.slice(0, 10) : '' })));
+  const rows = await sql`SELECT id,product,stars,name,city,text,at FROM reviews WHERE status='approved' ORDER BY id DESC LIMIT 200`;
+  return await Promise.all(rows.map(async r => ({ id: r.id, product: r.product, productName: await productName(r.product), stars: r.stars, name: r.name, city: r.city || '', text: r.text, date: r.at ? r.at.slice(0, 10) : '' })));
 }
 
 async function adminList() {
   const rows = await sql`SELECT * FROM reviews ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id DESC LIMIT 500`;
-  return await Promise.all(rows.map(async r => ({ ...r, productName: await productName(r.product_id) })));
+  return await Promise.all(rows.map(async r => ({ ...r, productName: await productName(r.product) })));
 }
 
 async function adminUpdate(id, b) {

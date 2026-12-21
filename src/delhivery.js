@@ -64,9 +64,9 @@ async function sync(ids) {
   try {
     let rows;
     if (ids && ids.length) {
-      rows = await sql.unsafe(`SELECT * FROM orders WHERE id = ANY($1)`, [ids]);
+      rows = await sql.query(`SELECT * FROM orders WHERE id = ANY($1)`, [ids]);
     } else {
-      rows = await sql.unsafe(`SELECT * FROM orders WHERE status = ANY($1) AND awb IS NOT NULL AND awb <> '' AND created_at >= NOW() - INTERVAL '60 days'`, [OPEN]);
+      rows = await sql.query(`SELECT * FROM orders WHERE status = ANY($1) AND awb IS NOT NULL AND awb <> '' AND created_at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '60 days')::TEXT`, [OPEN]);
     }
     const list = rows.filter(isDelhivery);
     for (let i = 0; i < list.length; i += 25) {
