@@ -2151,8 +2151,8 @@ img,video{max-width:100%}
 .rx-art .rx-chip{position:absolute;left:0;top:12%;background:#F7F4EE;border:1px solid rgba(38,54,42,.14);border-radius:16px;padding:12px 16px;display:grid;gap:2px;box-shadow:0 14px 30px -18px rgba(38,54,42,.45);max-width:230px}
 .rx-art .rx-chip b{font-family:var(--serif,Georgia,serif);font-weight:400;font-size:22px;line-height:1.1;color:#26362A}
 .rx-art .rx-chip span{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:#9A6A4B}
-.rx-art .rx-main,.rx-art .rx-sub,.rx-art .rx-chip{animation:rxUp .9s cubic-bezier(.2,.7,.2,1) both}
-.rx-art .rx-sub{animation-delay:.15s}.rx-art .rx-chip{animation-delay:.3s}
+.rx-art .rx-main,.rx-art .rx-sub,.rx-art .rx-chip{opacity:1}
+.rx-art .rx-sub{animation-delay:0s}.rx-art .rx-chip{animation-delay:0s}
 @keyframes rxUp{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.rx-art *{animation:none!important}}
 /* ---------- FAQ help panel ---------- */
@@ -7105,7 +7105,7 @@ render();
   var t = 0;
   function apply() {
     t = 0; var r = route();
-    try { hero(r); if (r === 'care') care(); if (r === 'shop') shopFill(); } catch (e) { console.warn('rianya polish', e); }
+    try { if (!/^[pb]-/.test(r)) hero(r); if (r === 'care') care(); if (r === 'shop') shopFill(); } catch (e) { console.warn('rianya polish', e); }
   }
   function boot() {
     var app = document.getElementById('app'); if (!app) return setTimeout(boot, 200);
