@@ -122,7 +122,7 @@ function start() {
 
 function maybeSync() {
   if (!configured() || running) return;
-  sync().catch(e => console.error('Delhivery sync', e.message));
+  return sync().catch(e => console.error('Delhivery sync', e.message));
 }
 
 async function test() {

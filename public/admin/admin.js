@@ -1048,9 +1048,9 @@ VIEWS.emails = async function () {
       <div class="card"><h2>${d.configured ? '✓ Email sending is on' : 'Email sending is not set up yet'}</h2>
         ${d.configured ? `<p class="muted">Sending from <b>${esc(d.from)}</b> through ${esc(d.host)}.</p><p class="muted small">Last 30 days: ${int(d.sent30)} sent${d.failed30 ? `, <b style="color:#9B3D33">${int(d.failed30)} failed</b>` : ''}.</p>`
         : `<ol style="margin:8px 0 0;padding-left:18px;display:grid;gap:8px;line-height:1.55">
-            <li>Open <b>myaccount.google.com</b> while logged in as <b>hello@rianya.in</b>. Turn on <b>2-Step Verification</b> (Security page), if it is not on.</li>
-            <li>Search <b>App passwords</b> in your Google account, create one named “RIANYA website”, and copy the 16-letter password.</li>
-            <li>In Hostinger: Websites → rianya.in → <b>Environment variables</b>. Add <b>SMTP_USER</b> = hello@rianya.in and <b>SMTP_PASS</b> = the 16-letter password. Save and redeploy.</li>
+            <li>In <b>resend.com</b>, go to <b>Domains</b>, add <b>rianya.in</b> and add the DNS records it shows at your domain provider. Wait until it says <b>Verified</b>.</li>
+            <li>In Resend, go to <b>API Keys</b> and create a key with <b>Sending access</b>.</li>
+            <li>In Vercel: Project → Settings → <b>Environment Variables</b>. Add <b>RESEND_API_KEY</b> = the key. Save and redeploy.</li>
             <li>Come back here and send a test email.</li></ol>`}</div>
       <div class="card"><h2>Send a test email</h2><p class="muted small">Sends a sample dispatch email, so you can see how customers receive it.</p>
         <form id="emTest" style="display:flex;gap:8px;flex-wrap:wrap"><input id="emTo" type="email" required placeholder="your@email.com" style="flex:1;min-width:200px"><button class="btn" ${d.configured ? '' : 'disabled'}>Send test</button></form></div>

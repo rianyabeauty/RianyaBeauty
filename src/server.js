@@ -19,6 +19,11 @@ app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false 
 const origins = String(process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
 app.use('/api', cors({ origin: (o, cb) => cb(null, !o || origins.includes(o) || origins.includes('*')), credentials: false }));
 
+/* Every request waits for the database setup. If it fails, the next request tries again. */
+let booting = null;
+const boot = () => booting || (booting = (async () => { await ensureReady(); await ensureAdmin(); })().catch(e => { booting = null; throw e; }));
+app.use((req, res, next) => { boot().then(() => next(), next); });
+
 /* JSON body for everything except the Cashfree webhook (that needs the raw body) */
 const JSON_BIG = { '/api/admin/content/upload': '8mb', '/api/admin/content': '2mb' };
 app.use((req, res, next) => (req.path === '/api/payments/webhook' ? next() : express.json({ limit: JSON_BIG[req.path] || '200kb' })(req, res, next)));
@@ -47,7 +52,12 @@ app.get('/mail/logo.png', (req, res) => { res.set('Cross-Origin-Resource-Policy'
 let lastJobs = 0;
 app.use((req, res, next) => {
   const now = Date.now();
-  if (now - lastJobs > 60000) { lastJobs = now; setImmediate(() => { try { require('./whatsapp').tick(); } catch (e) { } try { require('./delhivery').maybeSync(); } catch (e) { } }); }
+  if (now - lastJobs > 60000) {
+    lastJobs = now;
+    const { later } = require('./background');
+    later(() => require('./whatsapp').tick(), 'Daily WhatsApp report');
+    later(() => require('./delhivery').maybeSync(), 'Delhivery sync');
+  }
   next();
 });
 
@@ -80,8 +90,7 @@ app.use((err, req, res, next) => {
 const PORT = Number(process.env.PORT) || 4000;
 
 async function start() {
-  await ensureReady();
-  await ensureAdmin();
+  await boot();
   app.listen(PORT, () => {
     try { require('./whatsapp').start(); } catch (e) { console.error('WhatsApp scheduler not started:', e.message); }
     try { require('./delhivery').start(); } catch (e) { console.error('Delhivery tracking not started:', e.message); }
@@ -91,4 +100,7 @@ async function start() {
     console.log(`  Payments: ${CF.isMock() ? 'DEMO mode (PAYMENT_MOCK=true, no real money)' : CF.configured() ? 'Cashfree ' + CF.mode() : 'Cashfree keys missing (.env) - only COD will work'}\n`);
   });
 }
-start().catch(e => { console.error('Startup failed:', e); process.exit(1); });
+/* `npm start` opens a port. Vercel loads this file as a module and needs the app exported straight away. */
+if (require.main === module) start().catch(e => { console.error('Startup failed:', e); process.exit(1); });
+
+module.exports = app;
