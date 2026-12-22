@@ -73,7 +73,7 @@ console.log('  Site dir:', siteDir || 'not found');
 if (siteDir) {
   const SEO = require('./seo');
   app.get('/meta-catalog.csv', async (req, res) => { try { res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'public, max-age=900' }).send(await require('./meta').catalogCSV()); } catch (e) { console.error('catalog', e.message); res.status(500).send('error'); } });
-  app.get('/sitemap.xml', (req, res) => res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(SEO.sitemap()));
+  app.get('/sitemap.xml', async (req, res, next) => { try { const xml = await SEO.sitemap(); res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(xml); } catch (e) { next(e); } });
   app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(SEO.robots()));
   app.use(SEO.middleware(siteDir));
   app.use(express.static(siteDir, { extensions: ['html'], index: false }));

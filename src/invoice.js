@@ -8,8 +8,14 @@ const FONT_B = path.join(__dirname, '..', 'assets', 'fonts', 'Poppins-Medium.ttf
 const LOGO = path.join(__dirname, '..', 'public', 'admin', 'logo.png');
 const INK = '#1F2B22', SOFT = '#5E6658', HAIR = '#DAD6CB', COP = '#A8693F', PAPER = '#F6F3ED';
 
-const ct = (k, d) => { try { const C = require('./content'); const o = C._syncOverrides ? C._syncOverrides() : {}; const v = o[k] != null && o[k] !== '' ? o[k] : (C.SCHEMA.fields[k] || {}).d; return v != null && v !== '' ? v : d; } catch (e) { return d; } };
-const rcfg = () => { try { return { gst_rate: 18, hsn: '3304', home_state: 'Gujarat', gstin: '' }; } catch (e) { return { gst_rate: 18, hsn: '3304', home_state: 'Gujarat', gstin: '' }; } };
+/* seller details and tax settings saved in the admin (Website content, and Reports > Settings) */
+async function settings() {
+  const C = require('./content');
+  const [o, c] = await Promise.all([C.overrides(), require('./reports').cfg()]);
+  const has = v => v != null && v !== '';
+  const ct = (k, d) => { const v = has(o[k]) ? o[k] : (C.SCHEMA.fields[k] || {}).d; return has(v) ? v : d; };
+  return { c, seller: { name: ct('biz.name', 'RIANYA Beauty and Lifestyle'), addr: ct('biz.addr', ''), gstin: has(o['biz.gstin']) ? o['biz.gstin'] : (c.gstin || ct('biz.gstin', '')), email: ct('ct.email', 'hello@rianya.in'), phone: ct('ct.phone', '') } };
+}
 const stateOf = pin => { try { return require('./reports').stateOf(pin); } catch (e) { return ''; } };
 const r2 = n => Math.round(n * 100) / 100;
 const rs = n => '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -44,16 +50,16 @@ const issued = o => ['confirmed', 'packed', 'shipped', 'out_for_delivery', 'deli
 const fileName = n => 'RIANYA-Invoice-' + String(n).replace(/\//g, '-') + '.pdf';
 
 async function pdf(o) {
+  const { c, seller } = await settings();
   const no = await numberFor(o);
   return new Promise((resolve, reject) => {
     try {
-      const c = rcfg(), rate = Number(c.gst_rate) || 18, home = c.home_state || 'Gujarat';
+      const rate = Number(c.gst_rate) || 18, home = c.home_state || 'Gujarat';
       const items = JSON.parse(o.items || '[]');
       const state = o.state || stateOf(o.pincode) || '';
       const intra = state && state.toLowerCase() === String(home).toLowerCase();
       const total = Number(o.total) || 0, taxable = r2(total * 100 / (100 + rate)), tax = r2(total - taxable);
       const cod = o.pay_method === 'cod';
-      const seller = { name: ct('biz.name', 'RIANYA Beauty and Lifestyle'), addr: ct('biz.addr', ''), gstin: ct('biz.gstin', c.gstin || ''), email: ct('ct.email', 'hello@rianya.in'), phone: ct('ct.phone', '') };
 
       const doc = new PDFDocument({ size: 'A4', margin: 44, info: { Title: 'Tax invoice ' + no, Author: seller.name } });
       const bufs = []; doc.on('data', b => bufs.push(b)); doc.on('end', () => resolve(Buffer.concat(bufs))); doc.on('error', reject);

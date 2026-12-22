@@ -181,7 +181,7 @@ r.post('/track', async (req, res, next) => {
     const DLV = require('../delhivery');
     await DLV.fresh(o);
     const fresh = (await sql`SELECT * FROM orders WHERE id=${id}`)[0];
-    res.json({ ...await publicOrder(fresh), live: DLV.latest(fresh.id) });
+    res.json({ ...await publicOrder(fresh), live: await DLV.latest(fresh.id) });
   } catch (e) { next(e); }
 });
 
@@ -222,7 +222,7 @@ r.get('/account/invoice/:id', async (req, res, next) => {
     const o = rows[0];
     if (!o || !INV.issued(o)) return res.status(404).json({ error: 'Invoice not available.' });
     const buf = await INV.pdf(o);
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${INV.fileName(INV.numberFor(o))}"`, 'Cache-Control': 'no-store' }).send(buf);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${INV.fileName(await INV.numberFor(o))}"`, 'Cache-Control': 'no-store' }).send(buf);
   } catch (e) { next(e); }
 });
 r.get('/account/me', async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await needAcc(req, res); if (a) res.json({ account: ACC.pub(a), orders: await ACC.orders(a) }); });

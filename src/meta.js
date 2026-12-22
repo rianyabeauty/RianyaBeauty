@@ -84,19 +84,20 @@ async function status() {
 
 async function catalogCSV() {
   const S = require('./store'), SEO = require('./seo');
+  await SEO.refresh();
   const routes = SEO.routeMap();
   const { list } = await S.catalog();
   const active = list.filter(p => p.active !== false);
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""').replace(/\s+/g, ' ').trim() + '"';
   const rows = [['id', 'title', 'description', 'availability', 'condition', 'price', 'sale_price', 'link', 'image_link', 'brand', 'google_product_category', 'item_group_id'].join(',')];
-  active.forEach(p => {
-    const r = routes.find(x => x.product === p.id || x.set === p.id); if (!r) return;
-    const m = SEO.meta(r);
+  for (const p of active) {
+    const r = routes.find(x => x.product === p.id || x.set === p.id); if (!r) continue;
+    const m = await SEO.meta(r);
     const mrp = Number(p.mrp) > Number(p.price) ? Number(p.mrp) : Number(p.price);
     const nm = /^rianya\b/i.test(p.name) ? p.name : 'RIANYA ' + p.name;
     rows.push([q(p.id), q(nm + (p.size ? ' ' + p.size : '')), q(m.desc || p.name), q(p.available > 0 ? 'in stock' : 'out of stock'), q('new'),
       q(mrp.toFixed(2) + ' INR'), q(mrp > Number(p.price) ? Number(p.price).toFixed(2) + ' INR' : ''), q(SITE() + r.p), q(m.image), q('RIANYA'), q('Health & Beauty > Personal Care > Cosmetics > Skin Care'), q(p.kind === 'set' ? 'sets' : 'essentials')].join(','));
-  });
+  }
   return rows.join('\n') + '\n';
 }
 

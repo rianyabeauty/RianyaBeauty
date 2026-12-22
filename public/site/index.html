@@ -2557,6 +2557,8 @@ img,video{max-width:100%}
 .bz-gal .th img{width:100%;height:100%;object-fit:cover}
 .bz-buy{display:grid;gap:16px;align-content:start}
 .bz-pt{font:300 clamp(40px,calc(4.2 * var(--vw)),62px)/1 "Cormorant Garamond",serif;margin:0;letter-spacing:-.02em}
+/* product page title. Do not use .bz-pt for it: that class is the falling petals (absolute, fading, leaf background) */
+.bz-ptitle{font:300 clamp(40px,calc(4.2 * var(--vw)),62px)/1.1 "Cormorant Garamond",serif;margin:0;letter-spacing:-.02em}
 .bz-sd{margin:0;font-size:17px;line-height:1.6;color:var(--soft)}
 .bz-cn{margin:0;font:italic 400 21px/1.3 "Cormorant Garamond",serif;color:var(--moss)}
 .bz-rvl{font-size:13px;color:var(--mut);text-decoration:none;border-bottom:1px dotted var(--mut);justify-self:start}
@@ -6146,7 +6148,7 @@ function vPDPB(id) {
     const upsellSaving = upsellBundle && upsellOther ? (p.price + P[upsellOther].price) - B[upsellBundle].price : 0;
 
     buy = `<p class="bz-k">${T(`p.${id}.badge`)}</p>
-      <h1 class="bz-pt">${esc(p.name)}</h1>
+      <h1 class="bz-ptitle">${esc(p.name)}</h1>
       <p class="bz-cn">${T(`p.${id}.concern`)}</p>
       ${rvs.length ? `<a class="bz-rvl" href="#pdpRv" data-scroll="pdpRv"><span class="st">${'★'.repeat(Math.round(rvAvg))}<i>${'★'.repeat(5 - Math.round(rvAvg))}</i></span> ${rvAvg.toFixed(1)} · ${rvs.length} verified review${rvs.length > 1 ? 's' : ''}</a>` : ''}
       <div class="bz-price"><b>${inr(p.price)}</b>${mrpVal && mrpVal > p.price ? `<s>MRP ${inr(mrpVal)}</s>` : ''}<span>${esc(p.size)}</span>${status}</div>
@@ -6198,7 +6200,7 @@ function vPDPB(id) {
     ${expectTimeline}`;
   } else {
     const save = sepTotal(id) - s.price;
-    buy = `<p class="bz-k">Set · ${s.items.length} essentials</p><h1 class="bz-pt">${setName(id)}</h1><p class="bz-sd">${T(`b.${id}.desc`)}</p>
+    buy = `<p class="bz-k">Set · ${s.items.length} essentials</p><h1 class="bz-ptitle">${setName(id)}</h1><p class="bz-sd">${T(`b.${id}.desc`)}</p>
       <div class="bz-inc">${s.items.map(i => `<a href="#${P[i].route}"><img src="${pImgs(i)[0]}" alt=""><span><small>${T(`p.${i}.badge`)}</small>${esc(P[i].name)}<em>${esc(P[i].size)}</em></span><span>${inr(P[i].price)}</span></a>`).join('')}</div>
       <div class="bz-price"><b>${inr(s.price)}</b>${s.mrp > s.price ? `<s>${inr(s.mrp)}</s>` : ''}${save > 0 ? `<em>Save ${inr(save)}</em>` : ''}${status}</div>
       <p class="mu sm">Inclusive of all taxes · each essential is also available individually</p>${qty}${wish}`;

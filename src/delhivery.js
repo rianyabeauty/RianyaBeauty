@@ -97,12 +97,7 @@ async function fresh(o) {
   await Promise.race([sync([o.id]), new Promise(r => setTimeout(r, 6000))]).catch(() => { });
 }
 
-function latest(orderId) {
-  /* sync version not available — return null, will be fetched async on next request */
-  return null;
-}
-
-async function latestAsync(orderId) {
+async function latest(orderId) {
   const rows = await sql`SELECT * FROM courier_track WHERE order_id=${orderId}`;
   const t = rows[0];
   if (!t || (!t.status && !t.error)) return null;
@@ -110,8 +105,12 @@ async function latestAsync(orderId) {
   return { status: t.status, label: label(t.status_type, t.status), location: t.location, at: t.status_at, note: t.instructions, scans: scans.slice(0, 6), checkedAt: t.checked_at, error: t.error };
 }
 
-function adminStatus() {
-  return { configured: configured(), base: BASE(), open: 0, log: [], recent: [] };
+async function adminStatus() {
+  const open = (await sql`SELECT courier, awb FROM orders WHERE status = ANY(${OPEN}) AND awb IS NOT NULL AND awb <> ''`).filter(isDelhivery).length;
+  const log = await sql`SELECT * FROM courier_sync_log ORDER BY id DESC LIMIT 10`;
+  const recent = await sql`SELECT t.order_id, t.awb, t.status, t.location, t.checked_at, t.error, o.customer_name, o.status AS order_status
+    FROM courier_track t JOIN orders o ON o.id = t.order_id ORDER BY t.checked_at DESC NULLS LAST LIMIT 20`;
+  return { configured: configured(), base: BASE(), open, log, recent };
 }
 
 function start() {
@@ -131,4 +130,4 @@ async function test() {
   catch (e) { return { ok: false, reason: e.name === 'AbortError' ? 'Delhivery did not reply in time.' : e.message }; }
 }
 
-module.exports = { configured, sync, fresh, latest, latestAsync, adminStatus, start, mapStatus, maybeSync, test };
+module.exports = { configured, sync, fresh, latest, adminStatus, start, mapStatus, maybeSync, test };

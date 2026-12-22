@@ -23,7 +23,7 @@ const log = async (order, kind, ok, waybill, info) => { try { await sql`INSERT I
 const err = (m, c = 400) => { const e = new Error(m); e.status = c; return e; };
 const txt = v => String(v == null ? '' : v).replace(/[&#%;\\]/g, ' ').replace(/\s+/g, ' ').trim();
 
-function content(k, d) { try { const C = require('./content'), o = C.overrides(); const v = o[k] != null && o[k] !== '' ? o[k] : (C.SCHEMA.fields[k] || {}).d; return v != null && v !== '' ? v : d; } catch (e) { return d; } }
+async function content(k, d) { try { const C = require('./content'), o = await C.overrides(); const v = o[k] != null && o[k] !== '' ? o[k] : (C.SCHEMA.fields[k] || {}).d; return v != null && v !== '' ? v : d; } catch (e) { return d; } }
 function units(o) { return JSON.parse(o.items || '[]').reduce((t, i) => t + (Number(i.q) || 1), 0); }
 async function weight(o) { const c = await cfg(); return units(o) * c.perUnit + c.pack; }
 
@@ -61,7 +61,7 @@ async function payload(o) {
       phone: String(o.customer_phone), order: o.id, payment_mode: cod ? 'COD' : 'Pre-paid',
       cod_amount: cod ? Math.round(o.total) : 0, total_amount: Math.round(o.total),
       products_desc: txt(items.map(i => `${i.name} x${i.q}`).join(', ')).slice(0, 200), quantity: String(units(o)), hsn_code: c.hsn,
-      seller_name: txt(content('biz.name', 'RIANYA Beauty and Lifestyle')), seller_add: txt(content('biz.addr', '')), seller_gst_tin: String(content('biz.gstin', '')).trim(), seller_inv: o.id,
+      seller_name: txt(await content('biz.name', 'RIANYA Beauty and Lifestyle')), seller_add: txt(await content('biz.addr', '')), seller_gst_tin: String(await content('biz.gstin', '')).trim(), seller_inv: o.id,
       order_date: String(o.created_at || '').replace(' ', 'T'), weight: String(await weight(o)),
       shipment_length: String(c.l), shipment_width: String(c.b), shipment_height: String(c.h), shipping_mode: c.mode, address_type: 'home', waybill: ''
     }],
@@ -89,8 +89,8 @@ async function book(id) {
   const wb = String(p.waybill).trim();
   await sql`UPDATE orders SET courier='Delhivery', awb=${wb}, tracking_url=NULL WHERE id=${o.id}`;
   const admin = require('./routes/admin');
-  if (o.status === 'confirmed') admin.setStatus(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
-  else require('./store').addEvent(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
+  if (o.status === 'confirmed') await admin.setStatus(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
+  else await require('./store').addEvent(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
   await log(o.id, 'book', true, wb, p.sort_code ? 'Sort code ' + p.sort_code : '');
   return { ok: true, waybill: wb };
 }
@@ -113,7 +113,7 @@ async function cancel(id) {
   const ok = d && (d.status === true || /cancel/i.test(String(d.remark || d.remarks || '')) && d.status !== false);
   if (!ok) { const m = (d && (d.remark || d.error || d.remarks)) || 'Delhivery did not cancel it.'; await log(o.id, 'cancel', false, o.awb, m); throw err('Delhivery: ' + m); }
   await sql`UPDATE orders SET awb=NULL WHERE id=${o.id}`;
-  require('./store').addEvent(o.id, o.status, 'Delhivery booking cancelled (AWB ' + o.awb + ')');
+  await require('./store').addEvent(o.id, o.status, 'Delhivery booking cancelled (AWB ' + o.awb + ')');
   await log(o.id, 'cancel', true, o.awb, '');
   return { ok: true };
 }

@@ -11,10 +11,16 @@ const SITE = () => String(process.env.FRONTEND_URL || 'https://rianya.in').repla
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 
-/* Override cache: refreshed once per request (and once at startup) */
-let _overrideCache = {};
-async function refreshOverrides() { try { _overrideCache = await CONTENT.overrides(); } catch (e) { } }
-refreshOverrides();
+/* Saved content and custom product routes: refreshed once per request (and once at startup).
+   If the database does not answer, the last known values are kept. */
+let _overrideCache = {}, _customRoutes = [];
+async function refresh() {
+  await Promise.all([
+    CONTENT.overrides().then(o => { _overrideCache = o; }).catch(() => { }),
+    require('./store').customRoutes().then(r => { _customRoutes = r; }).catch(() => { })
+  ]);
+}
+refresh();
 
 function ct(k) { const o = _overrideCache; return k in o ? o[k] : (CONTENT.SCHEMA.fields[k] || {}).d; }
 const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : s; };
@@ -38,8 +44,7 @@ function routeMap() {
   Object.entries(SETS).forEach(([id, s]) => m.push({ r: 'b-' + id, p: '/products/' + s, set: id }));
   articles().forEach(a => m.push({ r: 'j-' + a.s, p: '/the-radiance-edit/' + a.s, article: a }));
   pages().forEach(x => m.push({ r: 'page-' + x.s, p: '/pages/' + x.s, page: x }));
-  try { require('./store').customRoutes().forEach(c => m.push(c)); } catch (e) { }
-  return m;
+  return m.concat(_customRoutes);
 }
 /* old addresses (the earlier Shopify store and short forms) move permanently to the new pages,
    so links already in Google and on Instagram keep working and pass their ranking on */
@@ -189,8 +194,8 @@ function middleware(siteDir) {
     try {
       let p = decodeURIComponent(req.path).replace(/\/+$/, '') || '/';
       if (p === '/index.html') p = '/';
+      await refresh(); // before aliasFor, which sends unknown products to /shop
       const to = aliasFor(p); if (to && to !== p) return res.redirect(301, to);
-      await refreshOverrides();
       const e = routeMap().find(x => x.p === p);
       if (!e) return next();
       res.set('Cache-Control', 'no-cache'); res.type('html').send(await render(siteDir, e));
@@ -202,13 +207,14 @@ function notFound(siteDir) {
   return async (req, res, next) => {
     if (req.method !== 'GET' || req.path.startsWith('/api') || /\.[a-z0-9]{2,5}$/i.test(req.path)) return next();
     try {
-      await refreshOverrides();
+      await refresh();
       const html = await render(siteDir, { r: 'home', p: '/' });
       res.status(404).type('html').send(html.replace('<link rel="canonical"', '<meta name="robots" content="noindex"><link rel="canonical"'));
     } catch (err) { next(err); }
   };
 }
-function sitemap() {
+async function sitemap() {
+  await refresh();
   const skip = new Set(['account', 'wishlist', 'track']);
   const pri = r => r === 'home' ? '1.0' : /^[pb]-/.test(r) ? '0.9' : ['shop', 'sets', 'skin-edit'].includes(r) ? '0.8' : '0.6';
   const today = new Date().toISOString().slice(0, 10);
@@ -217,4 +223,4 @@ function sitemap() {
 }
 const robots = () => `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nDisallow: /account\nDisallow: /wishlist\n\nSitemap: ${SITE()}/sitemap.xml\n`;
 
-module.exports = { middleware, notFound, sitemap, robots, routeMap, meta };
+module.exports = { middleware, notFound, sitemap, robots, routeMap, meta, refresh };

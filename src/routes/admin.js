@@ -120,7 +120,7 @@ r.get('/orders/:id', async (req, res, next) => {
     const rows = await sql`SELECT * FROM orders WHERE id=${req.params.id}`;
     const o = rows[0]; if (!o) return res.status(404).json({ error: 'Not found' });
     const events = await sql`SELECT * FROM order_events WHERE order_id=${o.id} ORDER BY id`;
-    res.json({ ...o, items: JSON.parse(o.items), events, emails: await require('../mailer').forOrder(o.id), emailReady: require('../mailer').configured(), tracking: require('../couriers').tracking(o), live: require('../delhivery').latest(o.id), liveReady: require('../delhivery').configured(), book: require('../dlvbook').preview(o), invoice: (() => { try { const I = require('../invoice'); return I.issued(o) ? I.numberFor(o) : null; } catch (e) { return null; } })() });
+    res.json({ ...o, items: JSON.parse(o.items), events, emails: await require('../mailer').forOrder(o.id), emailReady: require('../mailer').configured(), tracking: require('../couriers').tracking(o), live: await require('../delhivery').latest(o.id), liveReady: require('../delhivery').configured(), book: await require('../dlvbook').preview(o), invoice: await (async () => { try { const I = require('../invoice'); return I.issued(o) ? await I.numberFor(o) : null; } catch (e) { return null; } })() });
   } catch (e) { next(e); }
 });
 
@@ -221,7 +221,7 @@ r.post('/expenses', async (req, res, next) => { try { res.json(await RP.addExpen
 r.delete('/expenses/:id', async (req, res, next) => { try { await RP.delExpense(req.params.id); res.json({ ok: true }); } catch (e) { next(e); } });
 
 r.get('/reports/daily', async (req, res, next) => { try { res.json(await RP.daily(req.query.day)); } catch (e) { next(e); } });
-r.get('/whatsapp', (req, res) => res.json(WA.config()));
+r.get('/whatsapp', async (req, res, next) => { try { res.json(await WA.config()); } catch (e) { next(e); } });
 r.post('/whatsapp', async (req, res, next) => { try { res.json(await WA.save(req.body || {})); } catch (e) { next(e); } });
 r.post('/whatsapp/send', async (req, res, next) => { try { res.json(await WA.sendReport(req.body && req.body.day)); } catch (e) { next(e); } });
 
@@ -256,7 +256,7 @@ r.get('/orders/:id/invoice', async (req, res, next) => {
     const o = rows[0]; if (!o) return res.status(404).json({ error: 'Order not found.' });
     if (!INV.issued(o)) return res.status(400).json({ error: 'Invoice not ready yet.' });
     const buf = await INV.pdf(o);
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${INV.fileName(INV.numberFor(o))}"`, 'Cache-Control': 'no-store' }).send(buf);
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${INV.fileName(await INV.numberFor(o))}"`, 'Cache-Control': 'no-store' }).send(buf);
   } catch (e) { next(e); }
 });
 
@@ -284,18 +284,18 @@ r.post('/orders/:id/email', async (req, res, next) => {
 });
 
 const DLV = require('../delhivery');
-r.get('/courier', async (req, res, next) => { try { res.json({ ...DLV.adminStatus(), book: require('../dlvbook').status() }); } catch (e) { next(e); } });
+r.get('/courier', async (req, res, next) => { try { res.json({ ...await DLV.adminStatus(), book: await require('../dlvbook').status() }); } catch (e) { next(e); } });
 const BK = require('../dlvbook');
 const wrap = fn => async (req, res, next) => { try { res.json(await fn(req)); } catch (e) { next(e); } };
-r.post('/courier/settings', wrap(req => ({ ok: true, cfg: BK.saveCfg(req.body || {}) })));
+r.post('/courier/settings', wrap(async req => ({ ok: true, cfg: await BK.saveCfg(req.body || {}) })));
 r.post('/courier/pickup', wrap(req => BK.pickup(req.body || {})));
 r.get('/courier/pincode/:pin', wrap(req => BK.pincode(req.params.pin)));
 r.post('/orders/:id/book', wrap(req => BK.book(req.params.id)));
 r.post('/orders/:id/cancel-booking', wrap(req => BK.cancel(req.params.id)));
 r.get('/orders/:id/label', wrap(req => BK.labelLink(req.params.id)));
 r.post('/courier/test', async (req, res) => { const x = await DLV.test(); if (!x.ok) return res.status(400).json({ error: x.reason }); res.json({ ok: true }); });
-r.post('/courier/sync', async (req, res, next) => { try { const x = await DLV.sync(); if (!x.ok) return res.status(400).json({ error: x.reason }); res.json({ ...x, ...DLV.adminStatus() }); } catch (e) { next(e); } });
-r.post('/orders/:id/courier-sync', async (req, res, next) => { try { const x = await DLV.sync([req.params.id]); if (!x.ok) return res.status(400).json({ error: x.reason }); res.json({ ...x, track: DLV.latest(req.params.id) }); } catch (e) { next(e); } });
+r.post('/courier/sync', async (req, res, next) => { try { const x = await DLV.sync(); if (!x.ok) return res.status(400).json({ error: x.reason }); res.json({ ...x, ...await DLV.adminStatus() }); } catch (e) { next(e); } });
+r.post('/orders/:id/courier-sync', async (req, res, next) => { try { const x = await DLV.sync([req.params.id]); if (!x.ok) return res.status(400).json({ error: x.reason }); res.json({ ...x, track: await DLV.latest(req.params.id) }); } catch (e) { next(e); } });
 
 module.exports = r;
 module.exports.setStatus = setStatus;
