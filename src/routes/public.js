@@ -15,7 +15,9 @@ r.post('/t', async (req, res) => {
   try {
     const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
     const hc = req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || req.headers['x-country-code'] || '';
-    const ev = Object.assign({}, req.body, { ip, hc: String(hc).toUpperCase().slice(0, 2) });
+    /* Vercel adds the visitor's approximate city to every request (URL-encoded, e.g. New%20Delhi) */
+    let city = ''; try { city = decodeURIComponent(req.headers['x-vercel-ip-city'] || ''); } catch (e) { }
+    const ev = Object.assign({}, req.body, { ip, hc: String(hc).toUpperCase().slice(0, 2), city: clean(city, 60) });
     require('../background').later(() => require('../reports').logEvent(ev), 'Visitor event');
   } catch (e) { }
   res.status(204).end();

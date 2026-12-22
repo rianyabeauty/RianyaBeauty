@@ -579,8 +579,9 @@ function geoLookup(ip) {
     } catch (e) { resolve(null); }
   });
 }
-function resolveGeo(ip, hc) {
+function resolveGeo(ip, hc, city) {
   require('./background').later(async () => {
+    if (ip && city && ccName(hc)) { await saveGeo(ip, ccName(hc), '', city); return; }
     if (!ip || (await sql`SELECT 1 FROM geo WHERE ip=${ip}`).length) return;
     if (isPrivateIp(ip)) { await saveGeo(ip, ccName(hc) || 'Local', '', ''); return; }
     if (ccName(hc)) { await saveGeo(ip, ccName(hc), '', ''); return; }
@@ -594,9 +595,11 @@ async function logEvent(b) {
   const ip = cl(b.ip, 45);
   const gRows = ip ? await sql`SELECT country, city FROM geo WHERE ip=${ip}` : [];
   const g = gRows.length ? gRows[0] : null;
+  /* the host's own location for this request is newer than the one remembered for the IP */
+  const country = ccName(b.hc) || (g ? g.country : null), city = b.city || (g && g.country === country ? g.city : null);
   await sql`INSERT INTO events (sid,type,product,path,ref,utm_source,utm_medium,utm_campaign,device,ip,country,city)
-    VALUES (${b.sid},${b.e},${cl(b.p, 40)},${cl(b.path, 60)},${cl(b.ref, 80)},${cl(b.us, 40)},${cl(b.um, 40)},${cl(b.uc, 60)},${['mobile', 'desktop', 'tablet'].includes(b.dev) ? b.dev : null},${ip || null},${g ? g.country : null},${g ? g.city : null})`;
-  if (ip && !g) resolveGeo(ip, b.hc);
+    VALUES (${b.sid},${b.e},${cl(b.p, 40)},${cl(b.path, 60)},${cl(b.ref, 80)},${cl(b.us, 40)},${cl(b.um, 40)},${cl(b.uc, 60)},${['mobile', 'desktop', 'tablet'].includes(b.dev) ? b.dev : null},${ip || null},${country},${city})`;
+  if (ip && (!g || (b.city && b.city !== g.city))) resolveGeo(ip, b.hc, b.city);
   return true;
 }
 async function pruneEvents() { await sql.query("DELETE FROM events WHERE at < (NOW() - INTERVAL '30 days')::TEXT", []); }
