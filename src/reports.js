@@ -580,14 +580,13 @@ function geoLookup(ip) {
   });
 }
 function resolveGeo(ip, hc) {
-  setImmediate(async () => {
-    try {
-      if (!ip || (await sql`SELECT 1 FROM geo WHERE ip=${ip}`).length) return;
-      if (isPrivateIp(ip)) { await saveGeo(ip, ccName(hc) || 'Local', '', ''); return; }
-      if (ccName(hc)) { await saveGeo(ip, ccName(hc), '', ''); return; }
-      geoLookup(ip).then(rr => saveGeo(ip, rr ? rr.country : 'Unknown', rr ? rr.region : '', rr ? rr.city : ''));
-    } catch (e) { }
-  });
+  require('./background').later(async () => {
+    if (!ip || (await sql`SELECT 1 FROM geo WHERE ip=${ip}`).length) return;
+    if (isPrivateIp(ip)) { await saveGeo(ip, ccName(hc) || 'Local', '', ''); return; }
+    if (ccName(hc)) { await saveGeo(ip, ccName(hc), '', ''); return; }
+    const rr = await geoLookup(ip);
+    await saveGeo(ip, rr ? rr.country : 'Unknown', rr ? rr.region : '', rr ? rr.city : '');
+  }, 'Visitor location');
 }
 
 async function logEvent(b) {

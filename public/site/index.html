@@ -2640,6 +2640,8 @@ img,video{max-width:100%}
 .bz-wa-float{position:fixed;bottom:24px;right:24px;z-index:999;display:flex;align-items:center;gap:10px;background:#25D366;color:#fff;border-radius:50px;padding:13px 20px 13px 16px;font:600 14px/1 var(--sans);text-decoration:none;box-shadow:0 4px 20px rgba(37,211,102,.45);transition:transform .2s,box-shadow .2s}
 .bz-wa-float:hover{transform:translateY(-2px);box-shadow:0 8px 28px rgba(37,211,102,.55)}
 .bz-wa-float svg{width:22px;height:22px;flex:none}
+/* keep the chat button off the Pay button while the bag or checkout is open */
+body:has(.drawer.show) .bz-wa-float{display:none}
 @media(max-width:600px){.bz-wa-float span{display:none}.bz-wa-float{padding:14px;border-radius:50%;bottom:20px;right:16px}}
 /* WhatsApp CTA on contact page */
 .bz-wa-cta{background:#25D366!important;border-color:#25D366!important;color:#fff!important;display:inline-flex;align-items:center;gap:8px;margin-top:16px}

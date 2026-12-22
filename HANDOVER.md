@@ -13,7 +13,7 @@ Hosting: Hostinger "Web App" (Node.js), deployed by uploading a zip of this fold
 | `src/db.js` | SQLite database (better-sqlite3); tables are created on start |
 | `src/store.js` | Catalogue, prices, stock, cart totals, shipping and COD rules |
 | `src/cashfree.js` | Cashfree payment gateway |
-| `src/mailer.js` | Customer emails (order confirmation with GST invoice PDF, dispatch) over SMTP |
+| `src/mailer.js` | Customer emails (order confirmation with GST invoice PDF, dispatch) through Resend |
 | `src/invoice.js` | GST tax invoice PDF (pdfkit), numbered per financial year: `RY/26-27/0001` |
 | `src/delhivery.js` | Delhivery live tracking (auto-updates order status) |
 | `src/dlvbook.js` | Delhivery booking from admin: create shipment (AWB), label, pickup, cancel |

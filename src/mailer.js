@@ -1,11 +1,12 @@
 'use strict';
-/* Customer emails: order confirmation and dispatch.
-   Sends through SMTP (Google Workspace for hello@rianya.in):
-     SMTP_USER   the mailbox, e.g. hello@rianya.in
-     SMTP_PASS   its Google "app password" (16 letters)
-     SMTP_HOST   default smtp.gmail.com     SMTP_PORT  default 465
-     MAIL_FROM   default "RIANYA <SMTP_USER>"
-   Nothing is sent until SMTP_USER and SMTP_PASS are set. */
+/* Customer emails: order confirmation and dispatch, plus the new-order alert.
+   Sends through Resend (resend.com):
+     RESEND_API_KEY      the API key from Resend
+     MAIL_FROM           default "RIANYA <hello@rianya.in>" (its domain must be verified in Resend)
+     MAIL_REPLY_TO       default hello@rianya.in
+     ORDER_ALERT_EMAIL   where new-order alerts go, default hello@rianya.in
+     MAIL_TRANSPORT=file local testing: writes emails to DATA_DIR/mail-outbox instead of sending
+   Nothing is sent until RESEND_API_KEY is set. */
 const fs = require('fs');
 const path = require('path');
 const { sql, DATA_DIR } = require('./db');
@@ -14,28 +15,21 @@ const COUR = require('./couriers');
 
 const SITE = () => String(process.env.FRONTEND_URL || 'https://rianya.in').replace(/\/$/, '');
 const fileMode = () => process.env.MAIL_TRANSPORT === 'file';
-function configured() { return fileMode() || !!(process.env.SMTP_USER && process.env.SMTP_PASS); }
-let transport = null, transportKey = '';
-function getTransport() {
-  const key = [process.env.SMTP_HOST, process.env.SMTP_PORT, process.env.SMTP_USER, process.env.SMTP_PASS, process.env.MAIL_TRANSPORT].join('|');
-  if (transport && key === transportKey) return transport;
-  const nodemailer = require('nodemailer');
-  if (fileMode()) transport = nodemailer.createTransport({ streamTransport: true, buffer: true });
-  else {
-    const port = Number(process.env.SMTP_PORT) || 465;
-    transport = nodemailer.createTransport({ host: process.env.SMTP_HOST || 'smtp.gmail.com', port, secure: port === 465, auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000 });
-  }
-  transportKey = key; return transport;
-}
-const fromAddr = () => process.env.MAIL_FROM || `RIANYA <${process.env.SMTP_USER || 'hello@rianya.in'}>`;
+const apiKey = () => String(process.env.RESEND_API_KEY || '').trim();
+function configured() { return fileMode() || !!apiKey(); }
+const fromAddr = () => process.env.MAIL_FROM || 'RIANYA <hello@rianya.in>';
+const replyTo = () => process.env.MAIL_REPLY_TO || 'hello@rianya.in';
+/* website-editable email text; falls back to the defaults if it cannot be read */
+const loadText = async () => { try { return await CONTENT.overrides(); } catch (e) { return {}; } };
 
 /* text helpers */
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
-function ct(k) { const o = CONTENT.overrides(); return k in o ? o[k] : (CONTENT.SCHEMA.fields[k] || {}).d; }
+const ctOf = ov => k => (k in ov ? ov[k] : (CONTENT.SCHEMA.fields[k] || {}).d);
 const fill = (s, o) => String(s || '').replace(/\{name\}/g, o.customer_name.split(' ')[0]).replace(/\{order\}/g, o.id);
 
-function build(o, kind) {
+function build(o, kind, ov) {
+  const ct = ctOf(ov || {});
   const P = kind === 'dispatch' ? 'em.d' : 'em.c';
   const items = JSON.parse(o.items || '[]');
   const tr = kind === 'dispatch' ? COUR.tracking(o) : null;
@@ -90,10 +84,19 @@ const alreadySent = async (orderId, kind) => {
   return rows.length > 0;
 };
 
-async function deliver(to, msg) {
-  const info = await getTransport().sendMail({ from: fromAddr(), to, replyTo: process.env.MAIL_REPLY_TO || process.env.SMTP_USER || undefined, subject: msg.subject, html: msg.html, text: msg.text, attachments: msg.attachments });
-  if (fileMode()) { const dir = path.join(DATA_DIR, 'mail-outbox'); fs.mkdirSync(dir, { recursive: true }); const stem = path.join(dir, Date.now() + '-' + Math.random().toString(36).slice(2, 7)); fs.writeFileSync(stem + '.html', msg.html); (msg.attachments || []).forEach(a => fs.writeFileSync(stem + '-' + a.filename, a.content)); }
-  return info;
+/* idemKey stops Resend sending the same automatic email twice (it remembers keys for 24 hours) */
+async function deliver(to, msg, idemKey) {
+  if (fileMode()) { const dir = path.join(DATA_DIR, 'mail-outbox'); fs.mkdirSync(dir, { recursive: true }); const stem = path.join(dir, Date.now() + '-' + Math.random().toString(36).slice(2, 7)); fs.writeFileSync(stem + '.html', msg.html); (msg.attachments || []).forEach(a => fs.writeFileSync(stem + '-' + a.filename, a.content)); return { id: 'file' }; }
+  const body = { from: fromAddr(), to: [to], reply_to: replyTo(), subject: msg.subject, html: msg.html, text: msg.text };
+  if (msg.attachments && msg.attachments.length) body.attachments = msg.attachments.map(a => ({ filename: a.filename, content: Buffer.from(a.content).toString('base64') }));
+  const headers = { Authorization: 'Bearer ' + apiKey(), 'Content-Type': 'application/json' };
+  if (idemKey) headers['Idempotency-Key'] = idemKey;
+  let r;
+  try { r = await fetch('https://api.resend.com/emails', { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) }); }
+  catch (e) { throw new Error(e.name === 'TimeoutError' ? 'Resend did not reply in time.' : 'Could not reach Resend.'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'Resend did not accept the API key or the sender address. ' + (d.message || '') : (d.message || 'Resend replied ' + r.status));
+  return d;
 }
 
 /* send one order email; never throws. force=true sends again even if already sent. */
@@ -107,15 +110,15 @@ async function sendOrderEmail(orderId, kind, force) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) return { ok: false, reason: 'This customer did not give an email address.' };
     if (!configured()) { await log(o.id, kind, to, 'skipped', 'Email sending is not set up yet'); return { ok: false, reason: 'Email sending is not set up yet.' }; }
     if (!force && await alreadySent(o.id, kind)) return { ok: false, reason: 'Already sent' };
-    const msg = build(o, kind);
+    const msg = build(o, kind, await loadText());
     /* order confirmation carries the GST invoice as a PDF */
     if (kind === 'confirmation') {
       try {
         const INV = require('./invoice');
-        if (INV.issued(o)) { const buf = await INV.pdf(o); msg.attachments = [{ filename: INV.fileName(INV.numberFor(o)), content: buf, contentType: 'application/pdf' }]; }
+        if (INV.issued(o)) { const buf = await INV.pdf(o); msg.attachments = [{ filename: INV.fileName(await INV.numberFor(o)), content: buf, contentType: 'application/pdf' }]; }
       } catch (e) { console.error('Invoice PDF failed', o.id, e.message); }
     }
-    await deliver(to, msg);
+    await deliver(to, msg, force ? null : `order-${o.id}-${kind}`);
     await log(o.id, kind, to, 'sent');
     return { ok: true };
   } catch (e) {
@@ -127,20 +130,21 @@ async function sendOrderEmail(orderId, kind, force) {
     return { ok: false, reason: 'Sending failed: ' + e.message };
   }
 }
-const queue = (orderId, kind) => setImmediate(() => { sendOrderEmail(orderId, kind).catch(() => { }); });
+const { later } = require('./background');
+const queue = (orderId, kind) => later(() => sendOrderEmail(orderId, kind), 'Order email');
 
 async function sendTest(to) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(to || ''))) throw Object.assign(new Error('Enter a valid email address.'), { status: 400 });
-  if (!configured()) throw Object.assign(new Error('Email sending is not set up yet. Add SMTP_USER and SMTP_PASS in Hostinger first.'), { status: 400 });
+  if (!configured()) throw Object.assign(new Error('Email sending is not set up yet. Add RESEND_API_KEY in Vercel first.'), { status: 400 });
   const sample = { id: 'RY-TEST', customer_name: 'Test Customer', customer_email: to, address: '12 Sample Street', city: 'Ahmedabad', pincode: '380001', pay_method: 'upi', items: JSON.stringify([{ name: 'RIANYA Radiance Revival Serum', q: 1, price: 899 }]), subtotal: 899, discount: 0, prepaid_discount: 45, shipping: 0, total: 854, courier: 'Delhivery', awb: '1234567890123' };
-  try { await deliver(to, build(sample, 'dispatch')); await log(null, 'test', to, 'sent'); }
+  try { await deliver(to, build(sample, 'dispatch', await loadText())); await log(null, 'test', to, 'sent'); }
   catch (e) { await log(null, 'test', to, 'failed', e.message); throw Object.assign(new Error('Sending failed: ' + e.message), { status: 400 }); }
 }
 async function status() {
   const logRows = await sql`SELECT * FROM email_log ORDER BY id DESC LIMIT 40`;
   const sent30 = await sql`SELECT COUNT(*) n FROM email_log WHERE status='sent' AND at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days')::TEXT`;
   const failed30 = await sql`SELECT COUNT(*) n FROM email_log WHERE status='failed' AND at >= (NOW() AT TIME ZONE 'UTC' - INTERVAL '30 days')::TEXT`;
-  return { configured: configured(), user: process.env.SMTP_USER || '', host: process.env.SMTP_HOST || 'smtp.gmail.com', from: fromAddr(),
+  return { configured: configured(), host: fileMode() ? 'the local outbox folder' : 'Resend', from: fromAddr(),
     log: logRows,
     sent30: parseInt(sent30[0].n) || 0,
     failed30: parseInt(failed30[0].n) || 0 };
@@ -148,7 +152,7 @@ async function status() {
 const forOrder = async id => await sql`SELECT kind, to_addr, status, error, at FROM email_log WHERE order_id=${id} ORDER BY id`;
 
 /* ---- New-order alert to the store inbox ---- */
-const alertTo = () => String(process.env.ORDER_ALERT_EMAIL || process.env.SMTP_USER || 'hello@rianya.in').trim();
+const alertTo = () => String(process.env.ORDER_ALERT_EMAIL || 'hello@rianya.in').trim();
 function buildAdminAlert(o) {
   const items = JSON.parse(o.items || '[]');
   const amt = '₹' + Math.round(Number(o.total) || 0).toLocaleString('en-IN');
@@ -182,7 +186,7 @@ async function sendAdminAlert(orderId, force) {
     const to = alertTo();
     if (!configured()) { await log(o.id, 'admin_alert', to, 'skipped', 'Email sending is not set up yet'); return { ok: false, reason: 'Email not set up' }; }
     if (!force && await alreadySent(o.id, 'admin_alert')) return { ok: false, reason: 'Already sent' };
-    await deliver(to, buildAdminAlert(o));
+    await deliver(to, buildAdminAlert(o), force ? null : `order-${o.id}-admin_alert`);
     await log(o.id, 'admin_alert', to, 'sent');
     return { ok: true };
   } catch (e) {
@@ -191,6 +195,6 @@ async function sendAdminAlert(orderId, force) {
     return { ok: false, reason: e.message };
   }
 }
-const queueAdminAlert = (orderId) => setImmediate(() => { sendAdminAlert(orderId).catch(() => { }); });
+const queueAdminAlert = (orderId) => later(() => sendAdminAlert(orderId), 'New-order alert');
 
 module.exports = { configured, sendOrderEmail, queue, sendTest, status, forOrder, build, sendAdminAlert, queueAdminAlert };

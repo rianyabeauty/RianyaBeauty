@@ -64,7 +64,7 @@ async function purchase(orderId) {
     await log(o.id, 'Purchase', true, 'Received by Meta' + (d.events_received ? ` (${d.events_received})` : ''));
   } catch (e) { await log(orderId, 'Purchase', false, e.message); }
 }
-const queuePurchase = id => setImmediate(() => { purchase(id).catch(() => { }); });
+const queuePurchase = id => require('./background').later(() => purchase(id), 'Meta purchase event');
 
 async function test(testCode) {
   const pid = await pixelId();

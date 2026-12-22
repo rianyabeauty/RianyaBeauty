@@ -26,6 +26,8 @@ async function exec(statement) {
 }
 
 /* ---------- schema (runs on startup) ---------- */
+/* Raise this number whenever the schema below changes, so existing databases run it again. */
+const SCHEMA_V = '1';
 async function initSchema() { try {
   await sql`
     CREATE TABLE IF NOT EXISTS products (
@@ -263,6 +265,7 @@ async function initSchema() { try {
       order_id TEXT, kind TEXT NOT NULL, ok INTEGER NOT NULL, waybill TEXT, info TEXT
     )`;
 
+  await setSetting('schema_v', SCHEMA_V); // only reached when every statement above succeeded
   } catch(e) { if (!e.message.includes('already exists')) throw e; } console.log('  Database schema ready (Neon PostgreSQL)');
 }
 
@@ -310,7 +313,9 @@ async function setSetting(k, v) {
 let _ready = false;
 async function ensureReady() {
   if (_ready) return;
-  await initSchema();
+  /* one quick check instead of ~35 statements on every cold start */
+  let v = null; try { v = await getSetting('schema_v'); } catch (e) { /* new database: no settings table yet */ }
+  if (v !== SCHEMA_V) await initSchema();
   await seedCatalogue();
   _ready = true;
 }

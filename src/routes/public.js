@@ -15,7 +15,8 @@ r.post('/t', async (req, res) => {
   try {
     const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
     const hc = req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || req.headers['x-country-code'] || '';
-    require('../reports').logEvent(Object.assign({}, req.body, { ip, hc: String(hc).toUpperCase().slice(0, 2) }));
+    const ev = Object.assign({}, req.body, { ip, hc: String(hc).toUpperCase().slice(0, 2) });
+    require('../background').later(() => require('../reports').logEvent(ev), 'Visitor event');
   } catch (e) { }
   res.status(204).end();
 });
@@ -75,7 +76,7 @@ r.post('/orders', async (req, res, next) => {
     await S.addEvent(id, pay === 'cod' ? 'confirmed' : 'pending_payment', pay === 'cod' ? 'Cash on Delivery order placed' : 'Waiting for online payment');
     await sql`UPDATE orders SET state=${require('../reports').stateOf(cust.pincode)} WHERE id=${id}`;
     try { await require('../accounts').linkOrder(req, id, cust); } catch (e) { }
-    require('../meta').saveContext(id, req).catch(() => {});
+    await require('../meta').saveContext(id, req);
     try { await sql`UPDATE draft_checkouts SET status='converted' WHERE phone=${cust.phone} AND status='open'`; } catch (e) { }
     if (pay === 'cod') {
       require('../mailer').queue(id, 'confirmation');
