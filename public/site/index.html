@@ -3802,6 +3802,7 @@ function renderDrawer(){
   const t=totals(checkout?checkout.pay:null);
   const head=`<div class="dr-head"><h3>${checkout?'Checkout':'Your bag'} <span style="font-family:var(--sans);font-size:13px;color:var(--muted)">(${cartQty()})</span></h3><button class="icon-btn" data-act="close" aria-label="Close">${I.x}</button></div>`;
   if(!cart.length){d.innerHTML=head+`<div class="dr-body"><div class="ok-box"><p class="lede">Your bag is empty.</p><a class="btn" href="#shop" data-act="close">Shop RIANYA</a></div></div>`;return}
+  const codeBox=`<details class="code-toggle"><summary>Have a code?</summary><form class="code" data-form="code"><input id="codeIn" maxlength="20" placeholder="Discount code" value="${esc(promo)}" aria-label="Discount code"><button class="btn small ghost">Apply</button></form></details>`;
   const left=Math.max(0,899-(t.sub-t.disc));
   if(!checkout){
     const c=B.complete;
@@ -3810,7 +3811,7 @@ function renderDrawer(){
       ${cart.map(l=>{const it=item(l.id);return `<div class="line-item">${visual(l.id,'',false)}<div style="display:grid;gap:6px;min-width:0"><b style="font-size:14px;line-height:1.35">${it.name}</b><div class="qty" style="justify-self:start"><button data-cq="${l.id}:-1" aria-label="Decrease">−</button><span>${l.q}</span><button data-cq="${l.id}:1" aria-label="Increase">+</button></div></div><div style="display:grid;gap:6px;justify-items:end"><span class="price">${inr(it.price*l.q)}</span><button class="rm" data-rm="${l.id}">Remove</button></div></div>`}).join('')}
       ${!cart.some(l=>l.id==='complete')?`<a href="#b-complete" data-act="close" class="note" style="display:block">Upgrade to the <b>Complete Ritual</b> at ${inr(c.price)} and save ${pctOff(c)}% on all three steps.</a>`:''}
       </div>
-      <div class="dr-foot"><details class="code-toggle"><summary>Have a code?</summary><form class="code" data-form="code"><input id="codeIn" maxlength="20" placeholder="Discount code" value="${esc(promo)}" aria-label="Discount code"><button class="btn small ghost">Apply</button></form></details>
+      <div class="dr-foot">${codeBox}
       <div class="totals"><div><span>Subtotal</span><span>${inr(t.sub)}</span></div>${t.saving?`<div style="color:var(--good)"><span>Routine saving (${t.savingLabel})</span><span>−${inr(t.saving)}</span></div>`:''}${t.disc?`<div><span>Launch offer (25%)</span><span>−${inr(t.disc)}</span></div>`:''}<div class="grand"><span>Total</span><span>${inr(t.sub-t.saving-t.disc)}</span></div></div>
       <p class="mu sm" style="color:var(--cop)">Pay online at checkout and save an extra 5%</p>
       <button class="btn block" data-act="checkout">Checkout</button></div>`;
@@ -3829,7 +3830,7 @@ function renderDrawer(){
     <div class="paym">${(()=>{const prepaidTotal=Math.round((t.sub-t.saving-t.disc)*0.95+(t.sub-t.saving-t.disc>=899?0:49));const codTotal=Math.round(t.sub-t.saving-t.disc+79);return[['upi','UPI','GPay, PhonePe, Paytm · via Cashfree',1,prepaidTotal],['card','Credit / debit card','Visa, Mastercard, RuPay · via Cashfree',1,prepaidTotal],['nb','Net banking or wallet','All major banks · via Cashfree',1,prepaidTotal],['cod','Cash on Delivery','Pay when it arrives · no prepayment needed',0,codTotal]].map(([v,tt,s,pp,tot])=>`<label><input type="radio" name="pay" value="${v}" ${checkout.pay===v?'checked':''}><span>${tt}<small>${s}</small><small style="font-weight:600;color:var(--ink)">${inr(tot)}</small></span>${pp?'<span class="save">Save 5%</span>':''}</label>`).join('')})()}</div>
     <p class="mu sm" style="margin-top:4px">🔒 Secure payment · Dispatched within 24 hours · Free replacement if damaged</p>
   </form>
-  <div class="dr-foot"><div class="totals"><div><span>Subtotal</span><span>${inr(t.sub)}</span></div>${t.saving?`<div style="color:var(--good)"><span>Routine saving (${t.savingLabel})</span><span>−${inr(t.saving)}</span></div>`:''}${t.disc?`<div><span>Launch offer</span><span>−${inr(t.disc)}</span></div>`:''}${t.prepaid?`<div style="color:var(--good)"><span>Prepaid saving (5%)</span><span>−${inr(t.prepaid)}</span></div>`:''}${checkout.pay==='cod'?`<div><span>Cash on Delivery fee</span><span>${inr(t.ship)}</span></div>`:t.ship?`<div><span>Shipping</span><span>${inr(t.ship)}</span></div>`:`<div><span>Shipping</span><span>Free</span></div>`}<div class="grand"><span>Total</span><span>${inr(t.total)}</span></div></div>
+  <div class="dr-foot">${codeBox}<div class="totals"><div><span>Subtotal</span><span>${inr(t.sub)}</span></div>${t.saving?`<div style="color:var(--good)"><span>Routine saving (${t.savingLabel})</span><span>−${inr(t.saving)}</span></div>`:''}${t.disc?`<div><span>Launch offer</span><span>−${inr(t.disc)}</span></div>`:''}${t.prepaid?`<div style="color:var(--good)"><span>Prepaid saving (5%)</span><span>−${inr(t.prepaid)}</span></div>`:''}${checkout.pay==='cod'?`<div><span>Cash on Delivery fee</span><span>${inr(t.ship)}</span></div>`:t.ship?`<div><span>Shipping</span><span>${inr(t.ship)}</span></div>`:`<div><span>Shipping</span><span>Free</span></div>`}<div class="grand"><span>Total</span><span>${inr(t.total)}</span></div></div>
   <div class="buy-row"><button class="btn ghost small" data-act="back">Back</button><button class="btn" type="submit" form="coForm" style="flex:2">${checkout.pay==='cod'?'Place COD order':'Pay '+inr(t.total)}</button></div></div>`;
 }
 function openCart(){renderDrawer();document.getElementById('drawer').classList.add('show');document.getElementById('overlay').classList.add('show')}
@@ -6894,6 +6895,8 @@ async function liveInit() {
 const liveDrawer0 = renderDrawer;
 renderDrawer = function () {
   if (LIVE.on && LIVE.done) { liveDone(LIVE.done); return; }
+  /* keep typed delivery details when the drawer redraws (e.g. a code is applied at checkout) */
+  if (checkout && document.getElementById('coForm')) Object.assign(checkout, readCo());
   liveDrawer0();
   if (!LIVE.on || !checkout) return;
   const d = document.getElementById('drawer');
