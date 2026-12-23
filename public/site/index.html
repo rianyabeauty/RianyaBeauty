@@ -2656,7 +2656,11 @@ body:has(.drawer.show) .bz-wa-float{display:none}
 .code-toggle .code{margin-top:8px}
 /* mini order summary in checkout */
 .co-mini{display:flex;gap:8px;flex-wrap:wrap;padding:10px 0 14px;border-bottom:1px solid var(--line);margin-bottom:4px}
-.co-mi{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+.co-mi{display:flex;align-items:center;gap:10px;width:100%;font-size:12.5px;color:var(--muted)}
+.co-mi .nm{flex:1;min-width:0}
+.co-mi .qty{flex:none;color:var(--ink)}
+.co-mi .qty button{width:36px;height:36px;font-size:15px;color:inherit}
+.co-mi .qty button:disabled{opacity:.35;cursor:default}
 .co-mi img{width:36px;height:36px;border-radius:8px;object-fit:cover;flex:none}
 .bz-grid2.rel{grid-template-columns:repeat(2,minmax(0,1fr));max-width:900px}
 @media (max-width:640px){.bz-grid2.rel{grid-template-columns:1fr}}
@@ -3818,7 +3822,7 @@ function renderDrawer(){
     return;
   }
   d.innerHTML=head+`<form class="dr-body" id="coForm" data-form="order">
-    <div class="co-mini">${cart.map(l=>{const it=item(l.id);return `<div class="co-mi"><img src="${IMG[l.id]?IMG[l.id][0]:IMG.serum[0]}" alt=""><span>${it.name.replace('RIANYA ','')}${l.q>1?` ×${l.q}`:''}</span></div>`}).join('')}</div>
+    <div class="co-mini">${cart.map(l=>{const it=item(l.id);return `<div class="co-mi"><img src="${IMG[l.id]?IMG[l.id][0]:IMG.serum[0]}" alt=""><span class="nm">${it.name.replace('RIANYA ','')}</span><div class="qty"><button type="button" data-cq="${l.id}:-1" aria-label="Decrease quantity" ${l.q<2?'disabled':''}>−</button><span>${l.q}</span><button type="button" data-cq="${l.id}:1" aria-label="Increase quantity">+</button></div></div>`}).join('')}</div>
     <span class="eyebrow">Delivery</span>
     <div class="f2"><label class="field">Full name<input id="coName" required maxlength="60" autocomplete="name" value="${esc(checkout.name||'')}"></label><label class="field">Mobile<input id="coPhone" required maxlength="16" inputmode="tel" autocomplete="tel" value="${esc(checkout.phone||'')}"></label></div>
     <div class="f2"><label class="field">Pincode<input id="coPin" required inputmode="numeric" maxlength="6" value="${esc(checkout.pin||'')}" placeholder="6-digit pincode"></label><label class="field">City<input id="coCity" required maxlength="40" autocomplete="address-level2" value="${esc(checkout.city||'')}"></label></div>
