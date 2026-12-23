@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { sql } = require('./db');
 
 const SITE = () => String(process.env.FRONTEND_URL || 'https://rianya.in').replace(/\/$/, '');
-const API_V = 'v21.0';
+const API_V = 'v26.0';
 
 async function ct(k) {
   try { const C = require('./content'); const o = await C.overrides(); return o[k] != null && o[k] !== '' ? o[k] : (C.SCHEMA.fields[k] || {}).d; } catch (e) { return ''; }
@@ -70,7 +70,7 @@ async function test(testCode) {
   const pid = await pixelId();
   if (!pid) throw Object.assign(new Error('Add your Meta Pixel ID first (Website content → Meta ads).'), { status: 400 });
   if (!token()) throw Object.assign(new Error('Add META_CAPI_TOKEN in environment variables first.'), { status: 400 });
-  const ev = { event_name: 'PageView', event_time: Math.floor(Date.now() / 1000), event_id: 'test_' + Date.now(), action_source: 'website', event_source_url: SITE() + '/', user_data: { country: [h('in')], client_user_agent: 'RIANYA server test' } };
+  const ev = { event_name: 'PageView', event_time: Math.floor(Date.now() / 1000), event_id: 'test_' + Date.now(), action_source: 'website', event_source_url: SITE() + '/', user_data: { em: [h('servertest@rianya.in')], country: [h('in')], client_user_agent: 'RIANYA server test' } };
   try { const d = await send([ev], String(testCode || '').trim() || undefined); await log(null, 'Test', true, 'Received by Meta' + (d.events_received ? ` (${d.events_received})` : '')); return { ok: true }; }
   catch (e) { await log(null, 'Test', false, e.message); throw Object.assign(new Error('Meta: ' + e.message), { status: 400 }); }
 }
