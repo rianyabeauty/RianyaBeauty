@@ -5349,8 +5349,8 @@ function xCodes() { const c = { COMEBACK10: .10, MISSYOU15: .15 }; if (X.rules.f
 const xBaseTotals = totals;
 totals = function (pay) {
   const r = xCodes()[promo]; if (!r || promo === 'RIANYALAUNCH25') return xBaseTotals(pay);
-  const sub = cartSub(), disc = sub * r, after = sub - disc, prepaid = pay && pay !== 'cod' ? after * .05 : 0, ship = after >= 899 && pay !== 'cod' ? 0 : (sub ? (pay === 'cod' ? 79 : 49) : 0);
-  return { sub, disc, prepaid, ship, total: after - prepaid + ship };
+  const sub = cartSub(), { saving, label } = routineSaving(), disc = sub * r, after = sub - saving - disc, prepaid = pay && pay !== 'cod' ? after * .05 : 0, ship = after >= 899 && pay !== 'cod' ? 0 : (sub ? (pay === 'cod' ? 79 : 49) : 0);
+  return { sub, saving, savingLabel: label, disc, prepaid, ship, total: Math.round(after - prepaid + ship) };
 };
 const xBaseDrawer = renderDrawer;
 renderDrawer = function () { xBaseDrawer(); const r = xCodes()[promo]; if (r && promo !== 'RIANYALAUNCH25') { const d = document.getElementById('drawer'); d.querySelectorAll('.totals span').forEach(s => { if (/^Launch offer/.test(s.textContent)) s.textContent = `${promo} (${Math.round(r * 100)}%)`; }); } };
