@@ -27,7 +27,7 @@ async function exec(statement) {
 
 /* ---------- schema (runs on startup) ---------- */
 /* Raise this number whenever the schema below changes, so existing databases run it again. */
-const SCHEMA_V = '1';
+const SCHEMA_V = '2';
 async function initSchema() { try {
   await sql`
     CREATE TABLE IF NOT EXISTS products (
@@ -147,6 +147,8 @@ async function initSchema() { try {
       country TEXT,
       city TEXT
     )`;
+  await sql`ALTER TABLE events ADD COLUMN IF NOT EXISTS utm_content TEXT`;
+  await sql`ALTER TABLE events ADD COLUMN IF NOT EXISTS utm_term TEXT`;
   await sql`CREATE INDEX IF NOT EXISTS idx_events_at ON events(at)`;
   await sql`CREATE INDEX IF NOT EXISTS idx_events_sid ON events(sid)`;
   await sql`
