@@ -28,6 +28,19 @@ async function content(k, d) { try { const C = require('./content'), o = await C
 function units(o) { return JSON.parse(o.items || '[]').reduce((t, i) => t + (Number(i.q) || 1), 0); }
 async function weight(o) { const c = await cfg(); return units(o) * c.perUnit + c.pack; }
 
+/* box size (cm) and weight (g) typed on one order; without it the default box from Booking settings is used */
+function parseBox(b) {
+  if (!b || ['l', 'b', 'h', 'gm'].every(k => b[k] == null || b[k] === '')) return null;
+  const num = (v, hi, what) => { const n = Math.round(Number(v) * 10) / 10; if (!(n > 0 && n <= hi)) throw err(`Enter a correct ${what} (more than 0, up to ${hi}).`); return n; };
+  return { l: num(b.l, 200, 'box length in cm'), b: num(b.b, 200, 'box width in cm'), h: num(b.h, 200, 'box height in cm'), gm: Math.max(1, Math.round(num(b.gm, 50000, 'weight in grams'))) };
+}
+async function boxOf(o) {
+  try { const s = JSON.parse(await getSetting('dlv_box:' + o.id) || 'null'); if (s && s.l && s.b && s.h && s.gm) return s; } catch (e) { }
+  const c = await cfg(); return { l: c.l, b: c.b, h: c.h, gm: await weight(o) };
+}
+const saveBox = (id, x) => setSetting('dlv_box:' + id, JSON.stringify(x));
+const boxText = x => `${x.l} × ${x.b} × ${x.h} cm · ${x.gm} g`;
+
 async function call(method, path, body, form) {
   if (!TOKEN()) throw err('Delhivery is not connected. Add DELHIVERY_TOKEN in Hostinger first.');
   const opt = { method, headers: HDR(), signal: AbortSignal.timeout(20000) };
@@ -53,8 +66,8 @@ function remarks(d, p) {
 }
 
 /* the shipment we send to Delhivery for one order */
-async function payload(o) {
-  const c = await cfg(), items = JSON.parse(o.items || '[]'), cod = o.pay_method === 'cod';
+async function payload(o, box) {
+  const x = box || await boxOf(o), c = await cfg(), items = JSON.parse(o.items || '[]'), cod = o.pay_method === 'cod';
   let state = ''; try { state = require('./reports').stateOf(o.pincode); } catch (e) { }
   return {
     shipments: [{
@@ -63,19 +76,20 @@ async function payload(o) {
       cod_amount: cod ? Math.round(o.total) : 0, total_amount: Math.round(o.total),
       products_desc: txt(items.map(i => `${i.name} x${i.q}`).join(', ')).slice(0, 200), quantity: String(units(o)), hsn_code: c.hsn,
       seller_name: txt(await content('biz.name', 'RIANYA Beauty and Lifestyle')), seller_add: txt(await content('biz.addr', '')), seller_gst_tin: String(await content('biz.gstin', '')).trim(), seller_inv: o.id,
-      order_date: String(o.created_at || '').replace(' ', 'T'), weight: String(await weight(o)),
-      shipment_length: String(c.l), shipment_width: String(c.b), shipment_height: String(c.h), shipping_mode: c.mode, address_type: 'home', waybill: ''
+      order_date: String(o.created_at || '').replace(' ', 'T'), weight: String(x.gm),
+      shipment_length: String(x.l), shipment_width: String(x.b), shipment_height: String(x.h), shipping_mode: c.mode, address_type: 'home', waybill: ''
     }],
     pickup_location: { name: c.pickup }
   };
 }
 
 async function preview(o) {
-  const c = await cfg();
-  return { ready: await ready(), token: !!TOKEN(), pickup: c.pickup, weight: await weight(o), box: `${c.l} × ${c.b} × ${c.h} cm`, mode: c.mode, cod: o.pay_method === 'cod', amount: Math.round(o.total) };
+  const c = await cfg(), x = await boxOf(o);
+  return { ready: await ready(), token: !!TOKEN(), pickup: c.pickup, weight: x.gm, box: `${x.l} × ${x.b} × ${x.h} cm`, dims: x, mode: c.mode, cod: o.pay_method === 'cod', amount: Math.round(o.total) };
 }
 
-async function book(id, auto) {
+async function book(id, auto, input) {
+  const typed = parseBox(input);
   const o = (await sql`SELECT * FROM orders WHERE id=${id}`)[0];
   if (!o) throw err('Order not found.', 404);
   if (!['confirmed', 'packed'].includes(o.status)) throw err('Only new or packed orders can be booked.');
@@ -83,18 +97,20 @@ async function book(id, auto) {
   if (o.pay_method !== 'cod' && o.payment_status !== 'PAID') throw err('This online order is not paid yet, so it cannot be booked.');
   const c = await cfg();
   if (!c.pickup) throw err('Add your Delhivery pickup location name first (Delhivery tracking page → Booking settings).');
-  const { d, raw } = await call('POST', '/api/cmu/create.json', await payload(o), true);
+  const box = typed || await boxOf(o);
+  const { d, raw } = await call('POST', '/api/cmu/create.json', await payload(o, box), true);
   const p = d && Array.isArray(d.packages) ? d.packages[0] : null;
   const ok = !!(p && p.waybill && /success/i.test(String(p.status || 'success')) && d.success !== false);
   if (!ok) { const m = remarks(d, p); await log(o.id, 'book', false, null, m || raw.slice(0, 300)); const e = err('Delhivery: ' + m, 400); e.logged = true; throw e; }
   const wb = String(p.waybill).trim();
   await sql`UPDATE orders SET courier='Delhivery', awb=${wb}, tracking_url=NULL WHERE id=${o.id}`;
+  try { await saveBox(o.id, box); } catch (e) { console.error('Box size not saved for ' + o.id + ':', e.message); }
   const admin = require('./routes/admin');
   /* booked by itself: nobody has packed it yet, so it stays under New */
   if (auto) await require('./store').addEvent(o.id, o.status, 'Booked with Delhivery · AWB ' + wb);
   else if (o.status === 'confirmed') await admin.setStatus(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
   else await require('./store').addEvent(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
-  await log(o.id, 'book', true, wb, p.sort_code ? 'Sort code ' + p.sort_code : '');
+  await log(o.id, 'book', true, wb, boxText(box) + (p.sort_code ? ' · Sort code ' + p.sort_code : ''));
   return { ok: true, waybill: wb };
 }
 
@@ -113,6 +129,21 @@ async function autoBook(id) {
     console.error('Delhivery auto booking failed for ' + id + ':', e.message);
     if (!e.logged) await log(id, 'book', false, null, e.message);
   }
+}
+
+/* change box size and weight on a parcel that already has an AWB but has not left yet */
+async function updateBox(id, input) {
+  const box = parseBox(input);
+  if (!box) throw err('Enter the box size and weight.');
+  const o = (await sql`SELECT * FROM orders WHERE id=${id}`)[0];
+  if (!o || !o.awb || !/delhivery/i.test(o.courier || '')) throw err('This order has no Delhivery booking.');
+  if (!['confirmed', 'packed'].includes(o.status)) throw err('This parcel has already left, so its box size cannot be changed.');
+  const { status: code, d, raw } = await call('POST', '/api/p/edit', { waybill: o.awb, shipment_length: box.l, shipment_width: box.b, shipment_height: box.h, gm: box.gm });
+  const ok = code < 400 && d && !d.error && (d.status === true || /^(true|success)$/i.test(String(d.status)));
+  if (!ok) { const m = String((d && (d.error || d.remark || d.remarks || d.rmk)) || raw.slice(0, 200) || 'Delhivery did not change the box size.'); await log(o.id, 'box', false, o.awb, m); throw err('Delhivery: ' + m); }
+  await saveBox(o.id, box);
+  await log(o.id, 'box', true, o.awb, boxText(box));
+  return { ok: true, box };
 }
 
 async function labelLink(id) {
@@ -165,4 +196,4 @@ async function status() {
   return { token: !!TOKEN(), ready: await ready(), cfg: c, packed, log: await sql`SELECT * FROM courier_bookings ORDER BY id DESC LIMIT 15` };
 }
 
-module.exports = { cfg, saveCfg, ready, preview, book, autoBook, labelLink, cancel, pickup, pincode, status, payload };
+module.exports = { cfg, saveCfg, ready, preview, book, updateBox, autoBook, labelLink, cancel, pickup, pincode, status, payload };

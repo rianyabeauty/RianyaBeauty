@@ -721,11 +721,11 @@ async function openOrder(id) {
       <tr><td>Subtotal</td><td class="num">${inr(o.subtotal)}</td></tr>${o.discount ? `<tr><td>Code ${esc(o.coupon)}</td><td class="num">−${inr(o.discount, 2)}</td></tr>` : ''}${o.prepaid_discount ? `<tr><td>Prepaid saving</td><td class="num">−${inr(o.prepaid_discount, 2)}</td></tr>` : ''}<tr><td>Shipping${o.pay_method === 'cod' ? ' / COD fee' : ''}</td><td class="num">${o.shipping ? inr(o.shipping) : 'Free'}</td></tr><tr class="tot"><td>Total · ${PAY[o.pay_method]}</td><td class="num">${inr(o.total)}</td></tr></table>
       <p class="muted small">Payment: ${esc(o.payment_status)}${o.cf_payment_id ? ' · Cashfree ID ' + esc(o.cf_payment_id) : ''}</p></div></div>
     ${['confirmed', 'packed'].includes(o.status) && o.book ? `<div class="card" style="padding:14px 16px;background:#FBFAF7"><h3 style="margin:0 0 8px">Delhivery booking</h3>
-      ${o.awb && /delhivery/i.test(o.courier || '') ? `<p style="margin:0 0 10px">Booked · AWB <b>${esc(o.awb)}</b></p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-dlvlabel="${esc(o.id)}">Download label</button><button class="btn ghost sm" data-dlvcancel="${esc(o.id)}">Cancel booking</button></div>`
+      ${o.awb && /delhivery/i.test(o.courier || '') ? `<p style="margin:0 0 10px">Booked · AWB <b>${esc(o.awb)}</b></p>${boxFields(o.book.dims)}<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-dlvlabel="${esc(o.id)}">Download label</button><button class="btn ghost sm" data-dlvbox="${esc(o.id)}">Update box size</button><button class="btn ghost sm" data-dlvcancel="${esc(o.id)}">Cancel booking</button></div>`
       : o.awb ? `<p class="muted small" style="margin:0">This order already has an AWB with ${esc(o.courier || 'another courier')}.</p>`
       : !o.book.token ? `<p class="muted small" style="margin:0">Delhivery is not connected yet. <a href="#/courier">Connect Delhivery</a>.</p>`
       : !o.book.pickup ? `<p class="muted small" style="margin:0">Add your Delhivery pickup location name once, then you can book from here. <a href="#/courier">Open booking settings</a>.</p>`
-      : `<p class="muted small" style="margin:0 0 10px">${o.book.cod ? `<b>Cash on Delivery</b> · Delhivery collects <b>${inr(o.book.amount)}</b>` : '<b>Prepaid</b> · nothing to collect'} · ${(o.book.weight / 1000).toFixed(2)} kg · box ${esc(o.book.box)} · ${esc(o.book.mode)} · pickup from “${esc(o.book.pickup)}”</p>
+      : `<p class="muted small" style="margin:0 0 10px">${o.book.cod ? `<b>Cash on Delivery</b> · Delhivery collects <b>${inr(o.book.amount)}</b>` : '<b>Prepaid</b> · nothing to collect'} · ${esc(o.book.mode)} · pickup from “${esc(o.book.pickup)}”</p>${boxFields(o.book.dims)}
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-dlvbook="${esc(o.id)}" data-amt="${o.book.cod ? inr(o.book.amount) : ''}">Book with Delhivery</button><button class="btn ghost sm" data-dlvpin="${esc(o.pincode)}">Check pincode</button></div>`}</div>` : ''}
     <form id="oForm" style="display:grid;gap:12px"><div class="row"><label>Status<select id="oS">${Object.entries(ST).map(([k, v]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label>Courier<input id="oC" list="courierDL" value="${esc(o.courier || '')}" placeholder="Choose or type"><datalist id="courierDL">${couriers.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label><label>AWB / tracking no.<input id="oA" value="${esc(o.awb || '')}"></label></div>
@@ -1090,7 +1090,7 @@ VIEWS.courier = async function () {
         <li>Request a pickup below (once a day is enough). When Delhivery picks it up, the order moves to <b>Shipped</b> and the customer gets the dispatch email.</li></ol></div>
     </div>
     <div class="g g11" style="margin-top:14px">
-      <div class="card"><h2>Booking settings</h2><p class="muted small" style="margin:0 0 10px">Used for every booking. The pickup location name must match your warehouse name in Delhivery One exactly (Settings → Pickup locations).</p>
+      <div class="card"><h2>Booking settings</h2><p class="muted small" style="margin:0 0 10px">The box size and weight here are the default. You can change them on each order. The pickup location name must match your warehouse name in Delhivery One exactly (Settings → Pickup locations).</p>
         <form id="bkF" style="display:grid;gap:10px"><label>Pickup location name (as in Delhivery One)<input id="bkP" maxlength="80" value="${esc(d.book.cfg.pickup)}" placeholder="e.g. RIANYA Ahmedabad"></label>
           <div class="row"><label>Weight per product (g)<input id="bkU" type="number" min="1" value="${d.book.cfg.perUnit}"></label><label>Box + packing (g)<input id="bkK" type="number" min="0" value="${d.book.cfg.pack}"></label></div>
           <div class="row"><label>Box length (cm)<input id="bkL" type="number" min="1" value="${d.book.cfg.l}"></label><label>Width (cm)<input id="bkB" type="number" min="1" value="${d.book.cfg.b}"></label><label>Height (cm)<input id="bkH" type="number" min="1" value="${d.book.cfg.h}"></label></div>
@@ -1100,7 +1100,7 @@ VIEWS.courier = async function () {
       <div class="card"><h2>Request a pickup</h2><p class="muted small" style="margin:0 0 10px">${int(d.book.packed)} booked parcel${d.book.packed === 1 ? '' : 's'} waiting for pickup.</p>
         <form id="puF" style="display:grid;gap:10px"><div class="row"><label>Date<input id="puD" type="date" required value="${new Date(Date.now() + 864e5).toISOString().slice(0, 10)}"></label><label>Time<input id="puT" type="time" required value="11:00"></label><label>Parcels<input id="puN" type="number" min="1" value="${Math.max(1, d.book.packed)}"></label></div>
           <button class="btn" style="justify-self:start" ${d.book.ready ? '' : 'disabled'}>Request pickup</button>${d.book.ready ? '' : '<p class="muted xs" style="margin:0">Connect Delhivery and save the pickup location name first.</p>'}</form>
-        ${d.book.log.length ? `<h3 style="margin:16px 0 6px">Recent bookings</h3><div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th>Order</th><th>Result</th></tr></thead><tbody>${d.book.log.map(x => `<tr ${x.order_id ? `class="click" data-oid="${esc(x.order_id)}"` : ''}><td>${when(x.at)}</td><td>${({ book: 'Booking', cancel: 'Cancel', pickup: 'Pickup' })[x.kind] || esc(x.kind)}</td><td>${esc(x.order_id || '—')}</td><td>${x.ok ? `<span class="tag">OK</span> ${esc(x.waybill || '')} <span class="muted small">${esc(x.info || '')}</span>` : `<span class="tag cod">Failed</span> <span class="muted small">${esc(x.info || '')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>
+        ${d.book.log.length ? `<h3 style="margin:16px 0 6px">Recent bookings</h3><div class="tblwrap"><table class="tbl"><thead><tr><th>When</th><th>What</th><th>Order</th><th>Result</th></tr></thead><tbody>${d.book.log.map(x => `<tr ${x.order_id ? `class="click" data-oid="${esc(x.order_id)}"` : ''}><td>${when(x.at)}</td><td>${({ book: 'Booking', box: 'Box size', cancel: 'Cancel', pickup: 'Pickup' })[x.kind] || esc(x.kind)}</td><td>${esc(x.order_id || '—')}</td><td>${x.ok ? `<span class="tag">OK</span> ${esc(x.waybill || '')} <span class="muted small">${esc(x.info || '')}</span>` : `<span class="tag cod">Failed</span> <span class="muted small">${esc(x.info || '')}</span>`}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>
     </div>
     ${d.recent.length ? `<div class="card" style="margin-top:14px"><h2>Latest Delhivery updates</h2><div class="tblwrap"><table class="tbl"><thead><tr><th>Order</th><th>Customer</th><th>AWB</th><th>Delhivery says</th><th>Order status</th><th>Checked</th></tr></thead><tbody>
       ${d.recent.map(x => `<tr class="click" data-oid="${esc(x.order_id)}"><td>${esc(x.order_id)}</td><td>${esc(x.customer_name)}</td><td>${esc(x.awb || '')}</td><td>${x.error ? `<span class="muted small">${esc(x.error)}</span>` : `${esc(x.status || '')}${x.location ? ' <span class="muted small">· ' + esc(x.location) + '</span>' : ''}`}</td><td>${OST[x.order_status] || esc(x.order_status)}</td><td>${x.checked_at ? msWhen(x.checked_at) : '—'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
@@ -1119,12 +1119,32 @@ document.addEventListener('click', async e => {
   } catch (err) { if (err.message !== 'login') toast(err.message); b.disabled = false; b.textContent = t; }
 });
 
+/* box size and weight for one order, typed by hand */
+function boxFields(x) {
+  const f = (id, label, v, max, step) => `<label style="flex:1 1 90px">${label}<input id="${id}" type="number" inputmode="decimal" min="${step}" max="${max}" step="${step}" value="${esc(v)}"></label>`;
+  return `<div class="row" style="margin:0 0 12px">${f('dbL', 'Length (cm)', x.l, 200, 0.1)}${f('dbB', 'Width (cm)', x.b, 200, 0.1)}${f('dbH', 'Height (cm)', x.h, 200, 0.1)}${f('dbW', 'Weight (g)', x.gm, 50000, 1)}</div>`;
+}
+function readBox() {
+  const b = { l: $('#dbL').value, b: $('#dbB').value, h: $('#dbH').value, gm: $('#dbW').value };
+  if (Object.values(b).some(v => !(Number(v) > 0))) { toast('Enter box length, width, height and weight.'); return null; }
+  return b;
+}
+const boxLine = b => `Box: ${b.l} × ${b.b} × ${b.h} cm · ${b.gm} g`;
+
 document.addEventListener('click', async e => {
+  const bx = e.target.closest('[data-dlvbox]');
+  if (bx) {
+    const b = readBox(); if (!b || !confirm(`Change the box on this Delhivery booking?\n\n${boxLine(b)}`)) return;
+    bx.disabled = true;
+    try { await api('/orders/' + encodeURIComponent(bx.dataset.dlvbox) + '/box', { method: 'POST', body: b }); toast('Box size updated in Delhivery'); } catch (err) { if (err.message !== 'login') toast(err.message); }
+    bx.disabled = false; return;
+  }
   const bk = e.target.closest('[data-dlvbook]');
   if (bk) {
-    if (!confirm(`Book order ${bk.dataset.dlvbook} with Delhivery now?${bk.dataset.amt ? `\n\nCash on Delivery: Delhivery will collect ${bk.dataset.amt}.` : ''}\n\nThis creates a real shipment in your Delhivery account.`)) return;
+    const box = readBox(); if (!box) return;
+    if (!confirm(`Book order ${bk.dataset.dlvbook} with Delhivery now?\n\n${boxLine(box)}${bk.dataset.amt ? `\n\nCash on Delivery: Delhivery will collect ${bk.dataset.amt}.` : ''}\n\nThis creates a real shipment in your Delhivery account.`)) return;
     bk.disabled = true; bk.textContent = 'Booking…';
-    try { const x = await api('/orders/' + encodeURIComponent(bk.dataset.dlvbook) + '/book', { method: 'POST' }); toast('Booked. AWB ' + x.waybill + ' saved on the order.'); openOrder(bk.dataset.dlvbook); rerender(); } catch (err) { if (err.message !== 'login') toast(err.message); bk.disabled = false; bk.textContent = 'Book with Delhivery'; }
+    try { const x = await api('/orders/' + encodeURIComponent(bk.dataset.dlvbook) + '/book', { method: 'POST', body: box }); toast('Booked. AWB ' + x.waybill + ' saved on the order.'); openOrder(bk.dataset.dlvbook); rerender(); } catch (err) { if (err.message !== 'login') toast(err.message); bk.disabled = false; bk.textContent = 'Book with Delhivery'; }
     return;
   }
   const lb = e.target.closest('[data-dlvlabel]');
