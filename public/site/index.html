@@ -7041,11 +7041,11 @@ const RY_SID = (() => { try { let v = sessionStorage.getItem('ry_sid'); if (!v) 
 const RY_ATT = (() => { try { const s = JSON.parse(sessionStorage.getItem('ry_att') || 'null'); if (s) return s; } catch (e) {}
   const u = new URLSearchParams(location.search); let ref = '';
   try { if (document.referrer && new URL(document.referrer).host !== location.host) ref = new URL(document.referrer).hostname; } catch (e) {}
-  const a = { ref, us: u.get('utm_source') || '', um: u.get('utm_medium') || '', uc: u.get('utm_campaign') || '' };
+  const a = { ref, us: u.get('utm_source') || '', um: u.get('utm_medium') || '', uc: u.get('utm_campaign') || '', ux: u.get('utm_content') || '', ut: u.get('utm_term') || '' };
   try { sessionStorage.setItem('ry_att', JSON.stringify(a)); } catch (e) {} return a; })();
 function ryBeacon(e, x) {
-  if (API === null || location.protocol === 'file:') return;
-  const body = JSON.stringify({ sid: RY_SID, e, p: x && x.p ? String(x.p) : null, path: (location.hash || '#home').slice(0, 60), ref: RY_ATT.ref, us: RY_ATT.us, um: RY_ATT.um, uc: RY_ATT.uc, dev: innerWidth < 768 ? 'mobile' : innerWidth < 1100 ? 'tablet' : 'desktop' });
+  if (API === null || location.protocol === 'file:' || navigator.webdriver) return;
+  const body = JSON.stringify({ sid: RY_SID, e, p: x && x.p ? String(x.p) : null, path: (location.hash || '#home').slice(0, 60), ref: RY_ATT.ref, us: RY_ATT.us, um: RY_ATT.um, uc: RY_ATT.uc, ux: RY_ATT.ux, ut: RY_ATT.ut, dev: innerWidth < 768 ? 'mobile' : innerWidth < 1100 ? 'tablet' : 'desktop' });
   try { if (navigator.sendBeacon && navigator.sendBeacon(API + '/api/t', new Blob([body], { type: 'application/json' }))) return; } catch (err) {}
   try { fetch(API + '/api/t', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {}); } catch (err) {}
 }
