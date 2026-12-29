@@ -290,7 +290,8 @@ const wrap = fn => async (req, res, next) => { try { res.json(await fn(req)); } 
 r.post('/courier/settings', wrap(async req => ({ ok: true, cfg: await BK.saveCfg(req.body || {}) })));
 r.post('/courier/pickup', wrap(req => BK.pickup(req.body || {})));
 r.get('/courier/pincode/:pin', wrap(req => BK.pincode(req.params.pin)));
-r.post('/orders/:id/book', wrap(req => BK.book(req.params.id)));
+r.post('/orders/:id/book', wrap(req => BK.book(req.params.id, false, req.body)));
+r.post('/orders/:id/box', wrap(req => BK.updateBox(req.params.id, req.body)));
 r.post('/orders/:id/cancel-booking', wrap(req => BK.cancel(req.params.id)));
 r.get('/orders/:id/label', wrap(req => BK.labelLink(req.params.id)));
 r.post('/courier/test', async (req, res) => { const x = await DLV.test(); if (!x.ok) return res.status(400).json({ error: x.reason }); res.json({ ok: true }); });
