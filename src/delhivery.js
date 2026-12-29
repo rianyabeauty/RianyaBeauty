@@ -41,6 +41,12 @@ async function fetchWaybills(awbs) {
   } finally { clearTimeout(tm); }
 }
 
+/* true when Delhivery's latest status for this AWB says the shipment was cancelled */
+async function isCancelled(awb) {
+  const k = String(awb || '').trim(), s = (await fetchWaybills([k]))[k], st = (s && s.Status) || {};
+  return /cancel+ed/i.test(`${st.Status || ''} ${st.Instructions || ''}`);
+}
+
 async function apply(o, s) {
   const st = s.Status || {};
   const scans = (s.Scans || []).map(x => x.ScanDetail || x).filter(Boolean).map(x => ({ at: x.ScanDateTime || x.StatusDateTime || '', scan: x.Scan || '', type: x.ScanType || '', loc: x.ScannedLocation || '', note: x.Instructions || '' }))
@@ -130,4 +136,4 @@ async function test() {
   catch (e) { return { ok: false, reason: e.name === 'AbortError' ? 'Delhivery did not reply in time.' : e.message }; }
 }
 
-module.exports = { configured, sync, fresh, latest, adminStatus, start, mapStatus, maybeSync, test };
+module.exports = { configured, sync, fresh, latest, adminStatus, start, mapStatus, maybeSync, test, isCancelled };
