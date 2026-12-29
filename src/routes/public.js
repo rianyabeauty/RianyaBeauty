@@ -85,6 +85,7 @@ r.post('/orders', async (req, res, next) => {
       require('../mailer').queueAdminAlert(id);
       require('../meta').queuePurchase(id);
       await S.deductStock(id);
+      require('../background').later(() => require('../dlvbook').autoBook(id), 'Delhivery auto booking');
       return res.json({ orderId: id, total: q.total, status: 'confirmed', pay: 'cod' });
     }
     try {
@@ -100,12 +101,15 @@ r.post('/orders', async (req, res, next) => {
 
 async function markPaid(o, paymentId, note) {
   if (o.payment_status === 'PAID') return;
-  await sql`UPDATE orders SET status='confirmed', payment_status='PAID', cf_payment_id=COALESCE(${paymentId || null},cf_payment_id) WHERE id=${o.id}`;
+  /* The Cashfree webhook and the thank-you page can both arrive at the same moment: only the first one continues */
+  const won = await sql`UPDATE orders SET status='confirmed', payment_status='PAID', cf_payment_id=COALESCE(${paymentId || null},cf_payment_id) WHERE id=${o.id} AND payment_status<>'PAID' RETURNING id`;
+  if (!won.length) return;
   await S.addEvent(o.id, 'confirmed', note || 'Payment received');
   await S.deductStock(o.id);
   require('../mailer').queue(o.id, 'confirmation');
   require('../mailer').queueAdminAlert(o.id);
   require('../meta').queuePurchase(o.id);
+  require('../background').later(() => require('../dlvbook').autoBook(o.id), 'Delhivery auto booking');
 }
 async function markFailed(o, status, note) {
   if (o.payment_status === 'PAID') return;
