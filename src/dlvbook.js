@@ -48,6 +48,7 @@ async function call(method, path, body, form) {
     if (form) { opt.headers['Content-Type'] = 'application/x-www-form-urlencoded'; opt.body = 'format=json&data=' + encodeURIComponent(JSON.stringify(body)); }
     else { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   }
+  if (path === '/api/p/edit') opt.headers.Accept = 'application/json';
   let r;
   try { r = await fetch(BASE() + path, opt); } catch (e) { throw err('Could not reach Delhivery. Please try again in a minute.', 502); }
   const raw = await r.text();
@@ -55,6 +56,16 @@ async function call(method, path, body, form) {
   let d = null; try { d = JSON.parse(raw); } catch (e) { }
   if (!r.ok && !d) throw err(`Delhivery replied with an error (${r.status}). ${raw.slice(0, 160)}`, 502);
   return { status: r.status, d, raw };
+}
+
+/* Delhivery's edit/cancel reply can be JSON or XML, and "status" can be true, "True" or "Success".
+   ok: true = done, false = refused, null = the reply does not say */
+function editReply({ status, d, raw }) {
+  const tag = k => { const m = String(raw || '').match(new RegExp('<' + k + '[^>]*>([^<]*)</' + k + '>', 'i')); return m ? m[1].trim() : ''; };
+  const get = k => { const v = d && typeof d === 'object' ? d[k] : tag(k); return v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v).trim(); };
+  const st = get('status'), bad = /^(|false|null|none|\[\]|\{\})$/i.test(get('error')) ? '' : get('error');
+  const ok = status >= 400 || bad || /^(false|fail|failed|failure|error)$/i.test(st) ? false : /^(true|success)$/i.test(st) ? true : null;
+  return { ok, msg: bad || get('remark') || get('remarks') || get('rmk') || '' };
 }
 
 function remarks(d, p) {
@@ -138,9 +149,12 @@ async function updateBox(id, input) {
   const o = (await sql`SELECT * FROM orders WHERE id=${id}`)[0];
   if (!o || !o.awb || !/delhivery/i.test(o.courier || '')) throw err('This order has no Delhivery booking.');
   if (!['confirmed', 'packed'].includes(o.status)) throw err('This parcel has already left, so its box size cannot be changed.');
-  const { status: code, d, raw } = await call('POST', '/api/p/edit', { waybill: o.awb, shipment_length: box.l, shipment_width: box.b, shipment_height: box.h, gm: box.gm });
-  const ok = code < 400 && d && !d.error && (d.status === true || /^(true|success)$/i.test(String(d.status)));
-  if (!ok) { const m = String((d && (d.error || d.remark || d.remarks || d.rmk)) || raw.slice(0, 200) || 'Delhivery did not change the box size.'); await log(o.id, 'box', false, o.awb, m); throw err('Delhivery: ' + m); }
+  const x = await call('POST', '/api/p/edit', { waybill: o.awb, shipment_length: box.l, shipment_width: box.b, shipment_height: box.h, gm: box.gm });
+  const { ok, msg } = editReply(x);
+  if (!ok) {
+    await log(o.id, 'box', false, o.awb, msg || 'Reply: ' + (x.raw.slice(0, 300) || 'empty'));
+    throw err(ok === false ? 'Delhivery: ' + (msg || 'the box size was not changed.') : 'Delhivery did not clearly confirm the change. Please check the box size in Delhivery One.');
+  }
   await saveBox(o.id, box);
   await log(o.id, 'box', true, o.awb, boxText(box));
   return { ok: true, box };
@@ -160,9 +174,15 @@ async function cancel(id) {
   const o = (await sql`SELECT * FROM orders WHERE id=${id}`)[0];
   if (!o || !o.awb || !/delhivery/i.test(o.courier || '')) throw err('This order has no Delhivery booking.');
   if (!['confirmed', 'packed'].includes(o.status)) throw err('This parcel has already left. Ask Delhivery support to stop it.');
-  const { d } = await call('POST', '/api/p/edit', { waybill: o.awb, cancellation: 'true' });
-  const ok = d && (d.status === true || /cancel/i.test(String(d.remark || d.remarks || '')) && d.status !== false);
-  if (!ok) { const m = (d && (d.remark || d.error || d.remarks)) || 'Delhivery did not cancel it.'; await log(o.id, 'cancel', false, o.awb, m); throw err('Delhivery: ' + m); }
+  let ok = false, m = '';
+  try { const x = await call('POST', '/api/p/edit', { waybill: o.awb, cancellation: 'true' }), e = editReply(x); ok = e.ok === true; m = e.msg || (ok ? '' : 'Reply: ' + (x.raw.slice(0, 300) || 'empty')); }
+  catch (e) { m = e.message; }
+  /* not clearly confirmed: ask Delhivery's tracking whether the parcel is cancelled */
+  for (let i = 0; !ok && i < 2; i++) {
+    if (i) await new Promise(r => setTimeout(r, 2000));
+    try { ok = await require('./delhivery').isCancelled(o.awb); } catch (e) { }
+  }
+  if (!ok) { await log(o.id, 'cancel', false, o.awb, m); throw err('Delhivery did not cancel it. ' + m); }
   await sql`UPDATE orders SET awb=NULL WHERE id=${o.id}`;
   await require('./store').addEvent(o.id, o.status, 'Delhivery booking cancelled (AWB ' + o.awb + ')');
   await log(o.id, 'cancel', true, o.awb, '');
