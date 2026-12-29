@@ -1085,8 +1085,8 @@ VIEWS.courier = async function () {
             <li>In Hostinger: Websites → rianya.in → <b>Environment variables</b>. Add <b>DELHIVERY_TOKEN</b> = the token. Save and redeploy.</li>
             <li>Come back here and click <b>Check all parcels now</b>.</li></ol>`}</div>
       <div class="card"><h2>How to ship an order</h2><ol style="margin:0;padding-left:18px;display:grid;gap:8px;line-height:1.55">
-        <li>Open a new order and press <b>Book with Delhivery</b>. The AWB number is saved on the order by itself and it moves to <b>Packed</b>.</li>
-        <li>Press <b>Download label</b>, print it and stick it on the parcel.</li>
+        <li>New orders are booked by themselves and get an AWB number (if automatic booking is on below). If a booking fails, open the order and press <b>Book with Delhivery</b>.</li>
+        <li>Press <b>Download label</b>, print it, stick it on the parcel and mark the order <b>Packed</b>.</li>
         <li>Request a pickup below (once a day is enough). When Delhivery picks it up, the order moves to <b>Shipped</b> and the customer gets the dispatch email.</li></ol></div>
     </div>
     <div class="g g11" style="margin-top:14px">
@@ -1095,6 +1095,7 @@ VIEWS.courier = async function () {
           <div class="row"><label>Weight per product (g)<input id="bkU" type="number" min="1" value="${d.book.cfg.perUnit}"></label><label>Box + packing (g)<input id="bkK" type="number" min="0" value="${d.book.cfg.pack}"></label></div>
           <div class="row"><label>Box length (cm)<input id="bkL" type="number" min="1" value="${d.book.cfg.l}"></label><label>Width (cm)<input id="bkB" type="number" min="1" value="${d.book.cfg.b}"></label><label>Height (cm)<input id="bkH" type="number" min="1" value="${d.book.cfg.h}"></label></div>
           <div class="row"><label>HSN code<input id="bkS" value="${esc(d.book.cfg.hsn)}"></label><label>Mode<select id="bkM"><option ${d.book.cfg.mode === 'Surface' ? 'selected' : ''}>Surface</option><option ${d.book.cfg.mode === 'Express' ? 'selected' : ''}>Express</option></select></label></div>
+          <label style="display:flex;gap:8px;align-items:center"><input id="bkA" type="checkbox" style="width:auto" ${d.book.cfg.auto ? 'checked' : ''}> Book new orders with Delhivery automatically</label>
           <button class="btn" style="justify-self:start">Save settings</button></form></div>
       <div class="card"><h2>Request a pickup</h2><p class="muted small" style="margin:0 0 10px">${int(d.book.packed)} booked parcel${d.book.packed === 1 ? '' : 's'} waiting for pickup.</p>
         <form id="puF" style="display:grid;gap:10px"><div class="row"><label>Date<input id="puD" type="date" required value="${new Date(Date.now() + 864e5).toISOString().slice(0, 10)}"></label><label>Time<input id="puT" type="time" required value="11:00"></label><label>Parcels<input id="puN" type="number" min="1" value="${Math.max(1, d.book.packed)}"></label></div>
@@ -1103,7 +1104,7 @@ VIEWS.courier = async function () {
     </div>
     ${d.recent.length ? `<div class="card" style="margin-top:14px"><h2>Latest Delhivery updates</h2><div class="tblwrap"><table class="tbl"><thead><tr><th>Order</th><th>Customer</th><th>AWB</th><th>Delhivery says</th><th>Order status</th><th>Checked</th></tr></thead><tbody>
       ${d.recent.map(x => `<tr class="click" data-oid="${esc(x.order_id)}"><td>${esc(x.order_id)}</td><td>${esc(x.customer_name)}</td><td>${esc(x.awb || '')}</td><td>${x.error ? `<span class="muted small">${esc(x.error)}</span>` : `${esc(x.status || '')}${x.location ? ' <span class="muted small">· ' + esc(x.location) + '</span>' : ''}`}</td><td>${OST[x.order_status] || esc(x.order_status)}</td><td>${x.checked_at ? msWhen(x.checked_at) : '—'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
-  $('#bkF').onsubmit = async e => { e.preventDefault(); try { await api('/courier/settings', { method: 'POST', body: { pickup: $('#bkP').value, perUnit: $('#bkU').value, pack: $('#bkK').value, l: $('#bkL').value, b: $('#bkB').value, h: $('#bkH').value, hsn: $('#bkS').value, mode: $('#bkM').value } }); toast('Booking settings saved'); rerender(); } catch (err) { if (err.message !== 'login') toast(err.message); } };
+  $('#bkF').onsubmit = async e => { e.preventDefault(); try { await api('/courier/settings', { method: 'POST', body: { pickup: $('#bkP').value, perUnit: $('#bkU').value, pack: $('#bkK').value, l: $('#bkL').value, b: $('#bkB').value, h: $('#bkH').value, hsn: $('#bkS').value, mode: $('#bkM').value, auto: $('#bkA').checked } }); toast('Booking settings saved'); rerender(); } catch (err) { if (err.message !== 'login') toast(err.message); } };
   $('#puF').onsubmit = async e => { e.preventDefault(); const b = e.target.querySelector('button'); if (!confirm(`Ask Delhivery to pick up ${$('#puN').value} parcel(s) on ${$('#puD').value} at ${$('#puT').value}?`)) return; b.disabled = true; try { const x = await api('/courier/pickup', { method: 'POST', body: { date: $('#puD').value, time: $('#puT').value, count: $('#puN').value } }); toast('Pickup requested. Delhivery pickup ID ' + x.pickupId); rerender(); } catch (err) { if (err.message !== 'login') toast(err.message); b.disabled = false; } };
 };
 document.addEventListener('click', async e => {

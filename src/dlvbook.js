@@ -1,11 +1,11 @@
 'use strict';
 const { sql, getSetting, setSetting } = require('./db');
 
-const TOKEN = () => process.env.DELHIVERY_TOKEN || '';
+const TOKEN = () => String(process.env.DELHIVERY_TOKEN || '').trim();
 const BASE = () => (process.env.DELHIVERY_BASE || 'https://track.delhivery.com').replace(/\/$/, '');
 const HDR = () => ({ Authorization: 'Token ' + TOKEN() });
 
-const DEF = { pickup: '', perUnit: 120, pack: 80, l: 16, b: 12, h: 8, hsn: '3304', mode: 'Surface' };
+const DEF = { pickup: '', perUnit: 120, pack: 80, l: 16, b: 12, h: 8, hsn: '3304', mode: 'Surface', auto: true };
 async function cfg() { let s = {}; try { s = JSON.parse(await getSetting('dlv_book') || '{}'); } catch (e) { } return { ...DEF, ...s }; }
 async function saveCfg(b) {
   const c = await cfg(), num = (v, lo, hi, d) => { const n = Math.round(Number(v)); return n >= lo && n <= hi ? n : d; };
@@ -14,7 +14,8 @@ async function saveCfg(b) {
     perUnit: num(b.perUnit, 1, 5000, c.perUnit), pack: num(b.pack, 0, 5000, c.pack),
     l: num(b.l, 1, 200, c.l), b: num(b.b, 1, 200, c.b), h: num(b.h, 1, 200, c.h),
     hsn: b.hsn != null ? (String(b.hsn).replace(/\D/g, '').slice(0, 8) || c.hsn) : c.hsn,
-    mode: b.mode === 'Express' ? 'Express' : 'Surface'
+    mode: b.mode === 'Express' ? 'Express' : 'Surface',
+    auto: b.auto != null ? !!b.auto : c.auto
   };
   await setSetting('dlv_book', JSON.stringify(out)); return out;
 }
@@ -74,7 +75,7 @@ async function preview(o) {
   return { ready: await ready(), token: !!TOKEN(), pickup: c.pickup, weight: await weight(o), box: `${c.l} × ${c.b} × ${c.h} cm`, mode: c.mode, cod: o.pay_method === 'cod', amount: Math.round(o.total) };
 }
 
-async function book(id) {
+async function book(id, auto) {
   const o = (await sql`SELECT * FROM orders WHERE id=${id}`)[0];
   if (!o) throw err('Order not found.', 404);
   if (!['confirmed', 'packed'].includes(o.status)) throw err('Only new or packed orders can be booked.');
@@ -85,14 +86,33 @@ async function book(id) {
   const { d, raw } = await call('POST', '/api/cmu/create.json', await payload(o), true);
   const p = d && Array.isArray(d.packages) ? d.packages[0] : null;
   const ok = !!(p && p.waybill && /success/i.test(String(p.status || 'success')) && d.success !== false);
-  if (!ok) { const m = remarks(d, p); await log(o.id, 'book', false, null, m || raw.slice(0, 300)); throw err('Delhivery: ' + m, 400); }
+  if (!ok) { const m = remarks(d, p); await log(o.id, 'book', false, null, m || raw.slice(0, 300)); const e = err('Delhivery: ' + m, 400); e.logged = true; throw e; }
   const wb = String(p.waybill).trim();
   await sql`UPDATE orders SET courier='Delhivery', awb=${wb}, tracking_url=NULL WHERE id=${o.id}`;
   const admin = require('./routes/admin');
-  if (o.status === 'confirmed') await admin.setStatus(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
+  /* booked by itself: nobody has packed it yet, so it stays under New */
+  if (auto) await require('./store').addEvent(o.id, o.status, 'Booked with Delhivery · AWB ' + wb);
+  else if (o.status === 'confirmed') await admin.setStatus(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
   else await require('./store').addEvent(o.id, 'packed', 'Booked with Delhivery · AWB ' + wb);
   await log(o.id, 'book', true, wb, p.sort_code ? 'Sort code ' + p.sort_code : '');
   return { ok: true, waybill: wb };
+}
+
+/* Called once for each new COD order and each newly paid online order.
+   Never throws: the order itself is safe even if Delhivery refuses the booking.
+   Failures show in admin → Delhivery tracking → Recent bookings, and the
+   "Book with Delhivery" button on the order still works. */
+async function autoBook(id) {
+  try {
+    if (!(await cfg()).auto) return;
+    const o = (await sql`SELECT pay_method FROM orders WHERE id=${id}`)[0];
+    const CF = require('./cashfree');
+    if (o && o.pay_method !== 'cod' && (CF.isMock() || CF.mode() !== 'production')) return; // test payments must not create real shipments
+    await book(id, true);
+  } catch (e) {
+    console.error('Delhivery auto booking failed for ' + id + ':', e.message);
+    if (!e.logged) await log(id, 'book', false, null, e.message);
+  }
 }
 
 async function labelLink(id) {
@@ -145,4 +165,4 @@ async function status() {
   return { token: !!TOKEN(), ready: await ready(), cfg: c, packed, log: await sql`SELECT * FROM courier_bookings ORDER BY id DESC LIMIT 15` };
 }
 
-module.exports = { cfg, saveCfg, ready, preview, book, labelLink, cancel, pickup, pincode, status, payload };
+module.exports = { cfg, saveCfg, ready, preview, book, autoBook, labelLink, cancel, pickup, pincode, status, payload };
