@@ -220,7 +220,8 @@ const VIEWS = {
     const fmtT = at => { try { return new Date(String(at).replace(' ', 'T') + 'Z').toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
     $('#main').innerHTML = `<div class="head"><div><p class="k">Live tracking</p><h1>Right now on your store</h1></div>
       <div class="acts"><span class="muted small" id="liveStamp"></span></div></div>
-      <div id="liveBody"><p class="muted">Loading…</p></div>`;
+      <div id="liveBody"><p class="muted">Loading…</p></div>${utmCard()}`;
+    utmWire();
     const draw = async () => {
       let d; try { d = await api('/live'); } catch (e) { return; }
       if (tab !== 'live') { clearInterval(window.__liveTimer); return; }
@@ -241,8 +242,11 @@ const VIEWS = {
             ${d.sources.length ? table([{ key: 'source', label: 'Source' }, { key: 'visits', label: 'Visits', type: 'int' }, { key: 'carts', label: 'Added', type: 'int' }, { key: 'removed', label: 'Removed', type: 'int' }, { key: 'orders', label: 'Orders', type: 'int' }], d.sources) : '<p class="empty">No visits yet today</p>'}
           </div>
           <div class="card"><div class="ch"><h2>Live activity</h2><span class="muted small">newest first</span></div>
-            ${d.feed.length ? `<ul class="feed">${d.feed.map(f => `<li><span class="src">${esc(f.source)}</span><span class="ev"><b>${EVL[f.type] || esc(f.type)}</b>${f.pname ? ` <em>${esc(f.pname)}</em>` : ''}${f.place ? ` <span class="place">· ${esc(f.place)}</span>` : ''}</span><time>${fmtT(f.at)}</time></li>`).join('')}</ul>` : '<p class="empty">No activity yet</p>'}
+            ${d.feed.length ? `<ul class="feed">${d.feed.map(f => `<li><span class="src">${esc(f.source)}</span><span class="ev"><b>${EVL[f.type] || esc(f.type)}</b>${f.pname ? ` <em>${esc(f.pname)}</em>` : ''}${f.campaign ? ` <span class="place">· ${esc(f.campaign)}</span>` : ''}${f.place ? ` <span class="place">· ${esc(f.place)}</span>` : ''}</span><time>${fmtT(f.at)}</time></li>`).join('')}</ul>` : '<p class="empty">No activity yet</p>'}
           </div>
+        </div>
+        <div class="card" style="margin-top:16px"><div class="ch"><h2>Campaigns <span class="muted small">today · links with UTM tags</span></h2>${ROLE === 'owner' ? '<a class="small" href="#/reports/utm-campaigns">Full report →</a>' : ''}</div>
+          ${(d.campaigns && d.campaigns.length) ? `<div class="tblwrap">${table([{ key: 'source', label: 'Source' }, { key: 'medium', label: 'Medium' }, { key: 'campaign', label: 'Campaign' }, { key: 'content', label: 'Ad / post' }, { key: 'visits', label: 'Visits', type: 'int' }, { key: 'carts', label: 'Added', type: 'int' }, { key: 'orders', label: 'Orders', type: 'int' }, { key: 'sales', label: 'Sales', type: 'inr' }], d.campaigns)}</div>` : '<p class="empty">No visits from tagged links yet today. Make a link below and use it in your ads and posts.</p>'}
         </div>
         <div class="live-grid" style="margin-top:16px">
           <div class="card"><div class="ch"><h2>Visitors by country <span class="muted small">today</span></h2></div>
@@ -1118,6 +1122,35 @@ document.addEventListener('click', async e => {
     else { const r = await api('/courier/sync', { method: 'POST' }); toast(`${r.checked} checked, ${r.changed} updated${r.warning ? ' · ' + r.warning : ''}`); rerender(); }
   } catch (err) { if (err.message !== 'login') toast(err.message); b.disabled = false; b.textContent = t; }
 });
+
+/* ---------- UTM link maker (Live tracking page) ---------- */
+const UTM_SRC = [['Instagram bio', 'instagram', 'bio'], ['Instagram story / post', 'instagram', 'social'], ['Instagram ad', 'instagram', 'paid'], ['Facebook post', 'facebook', 'social'], ['Facebook ad', 'facebook', 'paid'], ['WhatsApp', 'whatsapp', 'message'], ['Google ad', 'google', 'cpc'], ['YouTube', 'youtube', 'video'], ['Snapchat', 'snapchat', 'social'], ['Influencer', 'influencer', 'collab'], ['Email', 'email', 'newsletter']];
+const UTM_META = 'utm_source={{site_source_name}}&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.name}}';
+function utmCard() {
+  return `<div class="card" id="utmBox" style="margin-top:16px"><div class="ch"><h2>Make a UTM link</h2></div>
+    <p class="muted small" style="margin:0 0 10px">Use a separate link for each ad, post or influencer. Then you can see here which one brought visits and orders.</p>
+    <div class="row"><label>Page link<input id="utmU" value="https://www.rianya.in/"></label><label>Where will you use it?<select id="utmS">${UTM_SRC.map((x, i) => `<option value="${i}">${x[0]}</option>`).join('')}</select></label>
+      <label>Campaign name<input id="utmC" maxlength="50" placeholder="e.g. new-year-sale"></label><label>Ad / post / person (optional)<input id="utmX" maxlength="60" placeholder="e.g. reel-1"></label></div>
+    <div class="row" style="margin-top:10px"><label>Your link<input id="utmOut" readonly placeholder="Type a campaign name"></label><button class="btn" type="button" id="utmCopy" style="flex:0 0 auto">Copy link</button></div>
+    <p class="muted small" style="margin:14px 0 6px"><b>Facebook &amp; Instagram ads:</b> in Ads Manager paste this once under Tracking → URL parameters. Meta fills in the campaign and ad names.</p>
+    <div class="row"><input id="utmMeta" readonly aria-label="URL parameters for Meta ads" value="${esc(UTM_META)}"><button class="btn ghost" type="button" id="utmMetaCopy" style="flex:0 0 auto">Copy</button></div></div>`;
+}
+function utmWire() {
+  const slug = v => v.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const make = () => {
+    let u; try { const v = $('#utmU').value.trim(); u = new URL(/^https?:/i.test(v) ? v : 'https://' + v); } catch (e) { return ''; }
+    const c = slug($('#utmC').value), x = slug($('#utmX').value), s = UTM_SRC[$('#utmS').value];
+    if (!c || !/(^|\.)rianya\.in$/i.test(u.hostname)) return '';
+    ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'].forEach(k => u.searchParams.delete(k));
+    u.searchParams.set('utm_source', s[1]); u.searchParams.set('utm_medium', s[2]); u.searchParams.set('utm_campaign', c); if (x) u.searchParams.set('utm_content', x);
+    return u.href;
+  };
+  const show = () => { $('#utmOut').value = make(); };
+  const copy = async (el, msg) => { if (!el.value) { toast('Enter a rianya.in page link and a campaign name in English letters.'); return; } try { await navigator.clipboard.writeText(el.value); } catch (e) { el.select(); document.execCommand('copy'); } toast(msg); };
+  ['utmU', 'utmS', 'utmC', 'utmX'].forEach(i => $('#' + i).addEventListener('input', show));
+  $('#utmCopy').addEventListener('click', () => copy($('#utmOut'), 'Link copied'));
+  $('#utmMetaCopy').addEventListener('click', () => copy($('#utmMeta'), 'Copied'));
+}
 
 /* box size and weight for one order, typed by hand */
 function boxFields(x) {

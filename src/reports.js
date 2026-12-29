@@ -226,26 +226,15 @@ async function funnel(from, to) {
 }
 async function traffic(from, to) {
   const rows = await sql.query(`SELECT sid, MIN(at) first, ref, utm_source, utm_medium, device, MAX(CASE WHEN type='purchase' THEN 1 ELSE 0 END) bought FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2 GROUP BY sid, ref, utm_source, utm_medium, device`, [from, to]);
-  const src = r => {
-    const u = (r.utm_source || '').toLowerCase(), f = (r.ref || '').toLowerCase();
-    if (/insta/.test(u + f)) return 'Instagram';
-    if (/facebook|fb|meta/.test(u + f)) return 'Facebook';
-    if (/whatsapp|wa\./.test(u + f)) return 'WhatsApp';
-    if (/google/.test(u + f)) return (r.utm_medium || '').match(/cpc|paid|ads/) ? 'Google Ads' : 'Google search';
-    if (/youtube/.test(u + f)) return 'YouTube';
-    if (u) return u.slice(0, 30);
-    if (f) return f.replace(/^www\./, '').slice(0, 30);
-    return 'Direct';
-  };
   const m = {}, dev = {};
-  rows.forEach(r => { const k = src(r); const x = m[k] || (m[k] = { source: k, sessions: 0, orders: 0 }); x.sessions++; if (r.bought) x.orders++; const d = r.device || 'unknown'; dev[d] = (dev[d] || 0) + 1; });
+  rows.forEach(r => { const k = srcOf(r); const x = m[k] || (m[k] = { source: k, sessions: 0, orders: 0 }); x.sessions++; if (r.bought) x.orders++; const d = r.device || 'unknown'; dev[d] = (dev[d] || 0) + 1; });
   return { sources: Object.values(m).sort((a, b) => b.sessions - a.sessions), devices: Object.entries(dev).map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n) };
 }
 
 /* shared source classifier (utm_source / referrer -> channel) */
 function srcOf(r) {
   const u = (r.utm_source || '').toLowerCase(), f = (r.ref || '').toLowerCase();
-  if (/insta/.test(u + f)) return 'Instagram';
+  if (u === 'ig' || /insta/.test(u + f)) return 'Instagram';
   if (/facebook|fb|meta/.test(u + f)) return 'Facebook';
   if (/whatsapp|wa\./.test(u + f)) return 'WhatsApp';
   if (/google/.test(u + f)) return (r.utm_medium || '').match(/cpc|paid|ads/) ? 'Google Ads' : 'Google search';
@@ -253,6 +242,26 @@ function srcOf(r) {
   if (u) return u.slice(0, 30);
   if (f) return f.replace(/^www\./, '').slice(0, 30);
   return 'Direct';
+}
+
+/* ---------- UTM campaigns: visits, carts and orders for each tagged link ---------- */
+async function campaigns(from, to) {
+  const day = "(at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2";
+  const visits = await sql.query(`SELECT sid, MAX(COALESCE(utm_source,'')) us, MAX(COALESCE(utm_medium,'')) um, MAX(COALESCE(utm_campaign,'')) uc, MAX(COALESCE(utm_content,'')) ux, MAX(COALESCE(utm_term,'')) ut,
+      MAX(CASE WHEN type='add_to_cart' THEN 1 ELSE 0 END) cart, MAX(CASE WHEN type='begin_checkout' THEN 1 ELSE 0 END) checkout
+      FROM events WHERE ${day} AND (COALESCE(utm_source,'')<>'' OR COALESCE(utm_campaign,'')<>'') GROUP BY sid`, [from, to]);
+  /* the purchase event carries the order number, so the amount comes from the order itself */
+  const buys = await sql.query(`SELECT e.sid, o.id, o.total FROM events e JOIN orders o ON o.id=e.product
+      WHERE e.type='purchase' AND ${day.replace('at::', 'e.at::')} AND o.status NOT IN ('pending_payment','payment_failed','cancelled','rto','returned') ORDER BY e.id`, [from, to]);
+  const seen = new Set(), bySid = {};
+  buys.forEach(b => { if (seen.has(b.id)) return; seen.add(b.id); const x = bySid[b.sid] || (bySid[b.sid] = { n: 0, sales: 0 }); x.n++; x.sales += Number(b.total) || 0; });
+  const m = {};
+  visits.forEach(v => {
+    const r = { source: v.us.toLowerCase() || '—', medium: v.um.toLowerCase() || '—', campaign: v.uc || '—', content: v.ux || '—', term: v.ut || '—' };
+    const k = JSON.stringify(r), x = m[k] || (m[k] = { ...r, visits: 0, carts: 0, checkouts: 0, orders: 0, sales: 0 }), b = bySid[v.sid];
+    x.visits++; x.carts += v.cart; x.checkouts += v.checkout; if (b) { x.orders += b.n; x.sales += b.sales; }
+  });
+  return Object.values(m).sort((a, b) => b.sales - a.sales || b.visits - a.visits);
 }
 
 /* ---------- live tracking (for admin, refreshes every few seconds) ---------- */
@@ -291,14 +300,14 @@ async function live() {
       FROM events WHERE (at::timestamptz AT TIME ZONE 'Asia/Kolkata')::date=$1 AND city IS NOT NULL AND city!='' GROUP BY city, country ORDER BY visits DESC LIMIT 10`, [td]);
   const pnRows = await sql.query('SELECT id, name FROM products', []);
   const PN = Object.fromEntries(pnRows.map(p => [p.id, p.name]));
-  const feedRows = await sql.query(`SELECT type, product, path, ref, utm_source us, utm_medium um, device, at, country, city, substr(sid,1,4) sid
+  const feedRows = await sql.query(`SELECT type, product, path, ref, utm_source us, utm_medium um, utm_campaign uc, device, at, country, city, substr(sid,1,4) sid
       FROM events ORDER BY id DESC LIMIT 40`, []);
   const feed = feedRows.map(e => ({
     type: e.type, product: e.product, pname: e.product ? (PN[e.product] || e.product) : '', path: e.path, device: e.device, at: e.at, sid: e.sid,
     place: [e.city, e.country].filter(Boolean).join(', '),
-    source: srcOf({ utm_source: e.us, utm_medium: e.um, ref: e.ref })
+    source: srcOf({ utm_source: e.us, utm_medium: e.um, ref: e.ref }), campaign: e.uc || ''
   }));
-  return { online, online15, today, sources, locations, cities, feed, at: new Date().toISOString() };
+  return { online, online15, today, sources, campaigns: (await campaigns(td, td)).slice(0, 15), locations, cities, feed, at: new Date().toISOString() };
 }
 
 /* ---------- abandoned checkouts (contact captured, order not placed) ---------- */
@@ -503,6 +512,7 @@ const LIB = [
   { id: 'sales-by-state', cat: 'Sales', name: 'Sales by state', q: 'Where are my customers?' },
   { id: 'discount-performance', cat: 'Marketing', name: 'Discount code performance', q: 'Which codes bring revenue?' },
   { id: 'traffic-sources', cat: 'Marketing', name: 'Visitors by source', q: 'Where do visitors come from?' },
+  { id: 'utm-campaigns', cat: 'Marketing', name: 'UTM campaigns', q: 'Which ad, post or link brought visits and orders? (last 30 days)' },
   { id: 'orders-list', cat: 'Orders', name: 'Orders (detailed)', q: 'Every order in the period' },
   { id: 'delivery-rto', cat: 'Delivery', name: 'Delivery & RTO by state', q: 'Where do parcels come back?' },
   { id: 'risky-pincodes', cat: 'Delivery', name: 'High-RTO pincodes', q: 'Which pincodes to watch for COD?' },
@@ -529,6 +539,7 @@ async function runReport(id, q) {
     case 'sales-by-state': return T([C('state', 'State'), C('orders', 'Orders', 'int'), C('total', 'Total sales', 'inr'), C('cod', 'COD orders', 'int'), C('rtoRate', 'RTO %', 'pct')], byState(await ordersIn(R.from, R.to)), { chart: { type: 'bar', x: 'state', y: 'total' } });
     case 'discount-performance': return T([C('code', 'Code'), C('percent', 'Off %', 'int'), C('used', 'Orders', 'int'), C('revenue', 'Revenue', 'inr'), C('given', 'Discount given', 'inr'), C('aov', 'Avg order', 'inr'), C('roi', '₹ revenue per ₹1 discount', 'x')], (await discounts(q)).codes, { chart: { type: 'bar', x: 'code', y: 'revenue' } });
     case 'traffic-sources': return T([C('source', 'Source'), C('sessions', 'Visits', 'int'), C('orders', 'Visits that bought', 'int')], (await traffic(R.from, R.to)).sources, { chart: { type: 'bar', x: 'source', y: 'sessions' } });
+    case 'utm-campaigns': return T([C('source', 'Source'), C('medium', 'Medium'), C('campaign', 'Campaign'), C('content', 'Ad / post'), C('term', 'Keyword'), C('visits', 'Visits', 'int'), C('carts', 'Added to cart', 'int'), C('checkouts', 'Started checkout', 'int'), C('orders', 'Orders', 'int'), C('sales', 'Sales', 'inr')], await campaigns(R.from, R.to), { chart: { type: 'bar', x: 'campaign', y: 'visits' } });
     case 'orders-list': return T([C('id', 'Order'), C('day', 'Date'), C('customer_name', 'Customer'), C('city', 'City'), C('state', 'State'), C('pay', 'Payment'), C('status', 'Status'), C('coupon', 'Code'), C('total', 'Total', 'inr')],
       (await ordersIn(R.from, R.to)).reverse().map(o => ({ ...o, pay: o.pay_method.toUpperCase() })));
     case 'delivery-rto': return T([C('state', 'State'), C('orders', 'Orders', 'int'), C('shipped', 'Shipped', 'int'), C('rto', 'RTO', 'int'), C('rtoRate', 'RTO %', 'pct'), C('cod', 'COD orders', 'int')], (await delivery(q)).byState, { chart: { type: 'bar', x: 'state', y: 'rtoRate' } });
@@ -597,8 +608,8 @@ async function logEvent(b) {
   const g = gRows.length ? gRows[0] : null;
   /* the host's own location for this request is newer than the one remembered for the IP */
   const country = ccName(b.hc) || (g ? g.country : null), city = b.city || (g && g.country === country ? g.city : null);
-  await sql`INSERT INTO events (sid,type,product,path,ref,utm_source,utm_medium,utm_campaign,device,ip,country,city)
-    VALUES (${b.sid},${b.e},${cl(b.p, 40)},${cl(b.path, 60)},${cl(b.ref, 80)},${cl(b.us, 40)},${cl(b.um, 40)},${cl(b.uc, 60)},${['mobile', 'desktop', 'tablet'].includes(b.dev) ? b.dev : null},${ip || null},${country},${city})`;
+  await sql`INSERT INTO events (sid,type,product,path,ref,utm_source,utm_medium,utm_campaign,utm_content,utm_term,device,ip,country,city)
+    VALUES (${b.sid},${b.e},${cl(b.p, 40)},${cl(b.path, 60)},${cl(b.ref, 80)},${cl(b.us, 40)},${cl(b.um, 40)},${cl(b.uc, 60)},${cl(b.ux, 80)},${cl(b.ut, 60)},${['mobile', 'desktop', 'tablet'].includes(b.dev) ? b.dev : null},${ip || null},${country},${city})`;
   if (ip && (!g || (b.city && b.city !== g.city))) resolveGeo(ip, b.hc, b.city);
   return true;
 }

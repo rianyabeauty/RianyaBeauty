@@ -10,9 +10,15 @@ const clean = (v, max) => String(v == null ? '' : v).replace(/[<>\u0000-\u001f]/
 const PHONE = /^[6-9]\d{9}$/, PIN = /^[1-9]\d{5}$/, EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const normPhone = p => String(p || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
 
+/* Not a shopper: Vercel opens every new version on its own *.vercel.app address to take a screenshot,
+   and crawlers or testing tools name themselves in the user agent. (CUBOT is a phone brand, not a bot.) */
+const BOT_UA = /(?<!cu)bot|crawl|spider|slurp|headless|screenshot|lighthouse|pagespeed|pingdom|uptime|puppeteer|playwright|selenium|phantomjs|facebookexternalhit|python|curl|wget|axios|node-fetch|okhttp/i;
+const notShopper = req => { const ua = String(req.headers['user-agent'] || ''); return !ua || BOT_UA.test(ua) || /\.vercel\.app(:\d+)?$/i.test(String(req.headers.host || '')); };
+
 /* anonymous storefront events */
 r.post('/t', async (req, res) => {
   try {
+    if (notShopper(req)) return res.status(204).end();
     const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '';
     const hc = req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || req.headers['x-country-code'] || '';
     /* Vercel adds the visitor's approximate city to every request (URL-encoded, e.g. New%20Delhi) */

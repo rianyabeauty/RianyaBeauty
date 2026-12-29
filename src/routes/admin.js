@@ -205,7 +205,7 @@ r.get('/reports/profit', async (req, res, next) => { try { res.json(await RP.pro
 r.get('/reports/library', (req, res) => res.json(RP.LIB));
 r.get('/reports/settings', async (req, res, next) => { try { res.json(await RP.cfg()); } catch (e) { next(e); } });
 r.post('/reports/settings', async (req, res, next) => { try { res.json(await RP.saveCfg(req.body || {})); } catch (e) { next(e); } });
-r.get('/reports/run/:id', async (req, res, next) => { try { const t = await RP.runReport(req.params.id, req.query); if (!t) return res.status(404).json({ error: 'Report not found' }); res.json(t); } catch (e) { next(e); } });
+r.get('/reports/run/:id', async (req, res, next) => { if (/\.csv$/.test(req.params.id)) return next(); try { const t = await RP.runReport(req.params.id, req.query); if (!t) return res.status(404).json({ error: 'Report not found' }); res.json(t); } catch (e) { next(e); } });
 r.get('/reports/run/:id.csv', async (req, res, next) => {
   try {
     const t = await RP.runReport(req.params.id, req.query); if (!t) return res.status(404).end();
