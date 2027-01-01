@@ -3412,7 +3412,7 @@ const NAV=[['shop','Shop'],['ritual','Ritual Finder'],['ingredients','Ingredient
 function shell(route,content){
   return `
   
-  <div class="announce"><div class="wrap">✦ Launch offer: 25% off with code <b>RIANYALAUNCH25</b> · Free shipping on prepaid orders above ₹899 ✦</div></div>
+  <div class="announce"><div class="wrap">✦ Launch offer: 25% off with code <b>RIANYALAUNCH25</b> · Free shipping on every order ✦</div></div>
   <header class="site"><div class="wrap">
     <nav class="nav" aria-label="Main">${NAV.slice(0,3).map(([r,l])=>`<a href="#${r}" class="${route===r?'on':''}">${l}</a>`).join('')}</nav>
     <button class="icon-btn burger" data-act="menu" aria-label="Open menu">${I.menu}</button>
@@ -3426,7 +3426,7 @@ function shell(route,content){
   <main>${content}</main>
   ${newsBand()}${footer()}`;
 }
-function trustItems(){return [[I.truck,'3–5 day delivery','Pan-India via Delhivery'],[I.gift,'Free shipping','Prepaid orders above ₹899'],[I.ret,'Easy replacements','Damaged or wrong items'],[I.lock,'Secure payment','UPI · Cards · Net banking · COD']]}
+function trustItems(){return [[I.truck,'3–5 day delivery','Pan-India via Delhivery'],[I.gift,'Free shipping','On every order'],[I.ret,'Easy replacements','Damaged or wrong items'],[I.lock,'Secure payment','UPI · Cards · Net banking · COD']]}
 function trustStrip(){return `<div class="trust"><div class="wrap">${trustItems().map(([i,b,s])=>`<div class="trust-i">${i}<div><b>${b}</b><span>${s}</span></div></div>`).join('')}</div></div>`}
 function newsBand(){return `
   <section class="newsband" aria-labelledby="nbTitle">
@@ -3600,7 +3600,7 @@ function vProduct(id){
         :`<details class="acc" open><summary>Your ${b.items.length===3?'three':'two'}-step ritual</summary><div class="body"><ul>${b.items.map(i=>`<li><b style="color:var(--ink)">${P[i].name} (${P[i].size}):</b> ${P[i].tagline}</li>`).join('')}</ul></div></details>
         ${b.why?`<details class="acc"><summary>Why choose the Complete Ritual?</summary><div class="body"><ul>${b.why.map(w=>`<li>${w}</li>`).join('')}</ul></div></details>`:''}
         <details class="acc"><summary>How to use</summary><div class="body"><ul>${b.items.map(i=>`<li>${P[i].use.split('. ')[0]}.</li>`).join('')}</ul></div></details>`}
-        <details class="acc"><summary>Shipping &amp; returns</summary><div class="body"><p>Dispatched within 24 hours, delivered in 3–5 days via Delhivery. Free shipping on prepaid orders above ₹899. Damaged or wrong items are replaced.</p></div></details>
+        <details class="acc"><summary>Shipping &amp; returns</summary><div class="body"><p>Dispatched within 24 hours, delivered in 3–5 days via Delhivery. Free shipping on every order. Damaged or wrong items are replaced.</p></div></details>
       </div>
     </div>
   </div></div>
@@ -3712,7 +3712,7 @@ const POLICIES={
   'shipping-policy':['Shipping Policy',[
     ['Dispatch','Orders are packed and dispatched within 24 hours on working days (Monday to Saturday). Orders placed on Sundays or public holidays ship the next working day.'],
     ['Delivery time','Most orders arrive within 3–5 working days across India. Remote pincodes and the North-East may take up to 7 working days.'],
-    ['Shipping charges','Free shipping on prepaid orders above ₹899. Prepaid orders below ₹899 have a ₹49 shipping fee. Cash on Delivery orders have a ₹79 COD fee.'],
+    ['Shipping charges','Free shipping on every order. Cash on Delivery is available with no extra fee.'],
     ['Tracking','Once your parcel ships, you receive an SMS and email with a tracking link from Delhivery. You can also track it any time on our Track Order page.'],
     ['Failed delivery','If a delivery fails because the address is incomplete or no one is available after three attempts, the parcel returns to us. We will contact you to arrange re-delivery; shipping may be charged again.']]],
   'refund-policy':['Refund & Returns Policy',[
@@ -3742,7 +3742,7 @@ function vContact(){return `<div class="wrap"><div class="phead rise"><div class
 
 function vCare(){return `<div class="wrap"><div class="phead rise"><div class="crumbs"><a href="#home">Home</a>/<span>Help</span></div><h1>Shipping, returns &amp; FAQ</h1></div>
   <div style="max-width:780px;padding-bottom:80px">
-  ${[['Shipping','Orders are dispatched within 24 hours on working days and delivered in 3–5 days across India via Delhivery. Shipping is free on prepaid orders above ₹899. You get an SMS and email with a tracking link once your parcel ships.'],
+  ${[['Shipping','Orders are dispatched within 24 hours on working days and delivered in 3–5 days across India via Delhivery. Shipping is free on every order. You get an SMS and email with a tracking link once your parcel ships.'],
      ['Cash on Delivery','COD is available on most pincodes. Paying online with UPI or card saves you 5% extra and gets your order out faster.'],
      ['Returns & replacements','For hygiene reasons, opened skincare cannot be returned. If your order arrives damaged or wrong, write to us within 48 hours with a photo and we will send a replacement. Final policy to be confirmed by RIANYA.'],
      ['Is RIANYA suitable for sensitive skin?','Radiance Revival Serum and Silk-Shield Ceramide Cream are suitable for all skin types, including sensitive skin. All products are fragrance-free. Patch test first if your skin is very reactive.'],
@@ -3811,7 +3811,7 @@ function renderDrawer(){
   if(!checkout){
     const c=B.complete;
     d.innerHTML=head+`<div class="dr-body">
-      <div class="ship-bar"><span>${left?`Add <b>${inr(left)}</b> more for free shipping on prepaid orders`:'You’ve unlocked <b>free shipping</b> on prepaid orders'}</span><div class="bar"><i style="width:${Math.min(100,(t.sub-t.disc)/899*100)}%"></i></div></div>
+      <div class="ship-bar"><span>${left?`Add <b>${inr(left)}</b> more for free shipping on prepaid orders`:'You’ve unlocked <b>free shipping</b>'}</span><div class="bar"><i style="width:${Math.min(100,(t.sub-t.disc)/899*100)}%"></i></div></div>
       ${cart.map(l=>{const it=item(l.id);return `<div class="line-item">${visual(l.id,'',false)}<div style="display:grid;gap:6px;min-width:0"><b style="font-size:14px;line-height:1.35">${it.name}</b><div class="qty" style="justify-self:start"><button data-cq="${l.id}:-1" aria-label="Decrease">−</button><span>${l.q}</span><button data-cq="${l.id}:1" aria-label="Increase">+</button></div></div><div style="display:grid;gap:6px;justify-items:end"><span class="price">${inr(it.price*l.q)}</span><button class="rm" data-rm="${l.id}">Remove</button></div></div>`}).join('')}
       ${!cart.some(l=>l.id==='complete')?`<a href="#b-complete" data-act="close" class="note" style="display:block">Upgrade to the <b>Complete Ritual</b> at ${inr(c.price)} and save ${pctOff(c)}% on all three steps.</a>`:''}
       </div>
@@ -4570,7 +4570,7 @@ function vNav(route) {
   const sets = Object.keys(B).map(b => `<a href="#${B[b].route}"><span>${shortName(b)}</span><span class="v-price">${inr(B[b].price)}</span></a>`).join('');
   const on = r => route === r ? 'on' : '';
   return `<div class="v-ann"><div class="v-wrap">
-    <div class="v-rot" aria-live="off"><span>Complimentary shipping on prepaid orders above ₹899</span><span>Launch offer · 25% off with code RIANYALAUNCH25</span><span>Dispatched in 24 hours · delivered pan-India in 3–5 days</span></div>
+    <div class="v-rot" aria-live="off"><span>Complimentary shipping on every order</span><span>Launch offer · 25% off with code RIANYALAUNCH25</span><span>Dispatched in 24 hours · delivered pan-India in 3–5 days</span></div>
     </div></div>
   <header class="v-hd" id="vhd"><div class="v-wrap v-hdi">
     <button class="v-ic" data-act="menu" aria-label="Open menu">${I.menu}</button>
@@ -4769,7 +4769,7 @@ function vProductV2(id) {
       ${up}
       <form class="v-pin" data-form="pin"><input id="pinIn" inputmode="numeric" maxlength="6" placeholder="Pincode for delivery date" aria-label="Pincode"><button>Check</button></form>
       <div class="v-small" id="pinOut" hidden></div>
-      <div class="v-acc">${acc}<details><summary>Shipping &amp; returns</summary><div class="bd"><p>Dispatched within 24 hours, delivered in 3–5 days via Delhivery. Free shipping on prepaid orders above ₹899. Damaged or wrong items are replaced.</p></div></details></div>
+      <div class="v-acc">${acc}<details><summary>Shipping &amp; returns</summary><div class="bd"><p>Dispatched within 24 hours, delivered in 3–5 days via Delhivery. Free shipping on every order. Damaged or wrong items are replaced.</p></div></details></div>
     </div></div>
   </div></div>
   <section class="v-sec" style="background:var(--paper);border-top:1px solid var(--hair)"><div class="v-wrap">
@@ -4944,7 +4944,7 @@ function xQuick(id) {
     <div style="display:flex;gap:10px;align-items:baseline"><span style="font:500 20px var(--sans,'Jost')">${inr(it.price)}</span>${isP ? `<span style="color:#626950;font-size:13px">${it.size}</span>` : `<s style="color:#8a8f7c">${inr(it.mrp)}</s><span style="color:#8b6a3a;font-size:13px">Save ${pctOff(it)}%</span>`}</div>
     <p style="margin:0;color:#4C5340">${isP ? it.tagline : it.blurb}</p><ul>${list}</ul>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="x-btn" data-add="${id}" data-x="close" ${avail(id) > 0 ? '' : 'disabled'}>Add to bag · ${inr(it.price)}</button><a class="x-btn gh" href="#${it.route}" data-x="close">Full details</a></div>
-    <span style="font-size:12.5px;color:#626950">✓ Dispatched in 24h · ✓ Free shipping above ₹899 prepaid · ✓ Easy replacements</span></div></div>`);
+    <span style="font-size:12.5px;color:#626950">✓ Dispatched in 24h · ✓ Free shipping · ✓ Easy replacements</span></div></div>`);
 }
 
 /* ---------- 4. Product page additions ---------- */
@@ -5380,7 +5380,7 @@ function rNav(route) {
     <div class="sets"><p class="r-k" style="margin:0 0 10px">Rituals &amp; sets</p>${Object.keys(B).map(b => `<a href="#${B[b].route}"><span>${shortName(b)}</span><span>${inr(B[b].price)}</span></a>`).join('')}<a href="#shop"><span>View everything</span><span>→</span></a></div></div>`;
   const ann = X.rules.festival && new Date(X.fest.end) > new Date()
     ? `<span><b>${esc(X.fest.name)}</b> · ${X.fest.pct}% off with <b>${esc(X.fest.code)}</b> · ends in <span class="t" id="xFestT"></span></span>`
-    : `<span>Complimentary shipping on prepaid orders above ₹899</span>`;
+    : `<span>Complimentary shipping on every order</span>`;
   const on = r => route === r ? 'on' : '';
   return `<div class="r-top ${route === 'home' ? 'ov' : ''}" id="rTop"><div class="r-ann">${ann}</div>
     <header class="r-hd"><nav aria-label="Main"><div class="r-mm"><a href="#shop" class="${on('shop')}">Shop</a>${mega}</div><a href="#ingredients" class="${on('ingredients')}">Ingredients</a><a href="#ritual" class="${on('ritual')}">Ritual Finder</a><a href="#story" class="${on('story')}">Our story</a><a href="#philosophy" class="${on('philosophy')}">Philosophy</a></nav>
@@ -6160,7 +6160,7 @@ function vPDPB(id) {
       <p class="mu sm">Inclusive of all taxes · <span style="color:var(--cop)">pay online &amp; save 5% → ${inr(prepaidPrice)}</span></p>
       <div class="bz-tags">${arr(`p.${id}.claims`).map(c => `<span>${esc(c)}</span>`).join('')}</div>
       ${qty}
-      <div class="bz-pdp-trust"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><path d="M2 6h11v10H2zM13 9h5l3 3v4h-8"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>Free shipping &#8377;899+</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="16" height="16"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Dispatch in 24h</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>Secure Cashfree payment</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><path d="M4 9h12a4 4 0 0 1 0 8H9"/><path d="M8 5 4 9l4 4"/></svg><span>Free replacement if damaged</span></span></div>
+      <div class="bz-pdp-trust"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><path d="M2 6h11v10H2zM13 9h5l3 3v4h-8"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>Free shipping</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" width="16" height="16"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><span>Dispatch in 24h</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>Secure Cashfree payment</span></span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" width="16" height="16"><path d="M4 9h12a4 4 0 0 1 0 8H9"/><path d="M8 5 4 9l4 4"/></svg><span>Free replacement if damaged</span></span></div>
       <form class="bz-pin" data-form="pin"><input id="pinIn" inputmode="numeric" maxlength="6" placeholder="Pincode for delivery estimate" aria-label="Pincode"><button>Check</button></form><div class="mu sm" id="pinOut" hidden></div>
       ${upsellBundle && upsellOther && P[upsellOther] ? `<div class="bz-upsell"><img src="${pImgs(upsellOther)[0]}" alt=""><div><b>Complete the routine</b><small>Add ${esc(P[upsellOther].name.replace('RIANYA ',''))} · ${inr(P[upsellOther].price)}${upsellSaving > 0 ? ` · save ${inr(upsellSaving)} as a duo` : ''}</small></div><button class="bz-btn gh sm" data-add="${upsellBundle}">Add duo</button></div>` : ''}
       ${wish}`;
@@ -7082,7 +7082,7 @@ render();
   var ART = {
     philosophy: { main: '33470e6992.jpg', sub: '71f0a38631.jpg', k: 'Three essentials', b: 'One clear role each' },
     story:      { main: 'edcb537832.jpg', sub: '3b693ff25f.jpg', k: 'Ritika + Ananya', b: 'Made for family' },
-    shop:       { main: 'b329c4a5ed.jpg', sub: '41e3b7ff10.jpg', k: 'Prepaid orders', b: 'Free shipping above ₹899' },
+    shop:       { main: 'b329c4a5ed.jpg', sub: '41e3b7ff10.jpg', k: 'Every order', b: 'Free shipping' },
     ingredients:{ main: '3b693ff25f.jpg', sub: '37243799e3.jpg', k: 'Printed on every pack', b: '5% Niacinamide · 3% Tranexamic' },
     journal:    { main: '49e0f41f3f.jpg', sub: 'e50a182b08.jpg', k: 'The Radiance Edit', b: 'A new note every month' }
   };
