@@ -23,7 +23,7 @@ const C = (k, l, t = 'text', max, o) => ({ k, l, t, max, o });
 
 const groups = [
   { id: 'header', title: 'Header & announcement', note: 'The strip at the very top of every page, and the menu.', fields: [
-    t('ann.text', 'Announcement bar', 'Complimentary shipping on prepaid orders above ₹899', 140),
+    t('ann.text', 'Announcement bar', 'Complimentary shipping on every order', 140),
     bool('ann.show', 'Show announcement bar'),
     t('brand.tagline', 'Brand tagline', 'Elevating Everyday Beauty.', 80)
   ] },
@@ -287,7 +287,7 @@ const groups = [
       { cat: 'Orders & payments', q: 'Which payment methods do you accept?', a: 'UPI, cards, net banking and wallets through Cashfree’s secure checkout. Cash on Delivery is available on most pincodes. Prepaid orders save 5%.' },
       { cat: 'Orders & payments', q: 'Can I cancel my order?', a: 'Yes, any time before it is dispatched, for a full refund. Write to us with your order number.' },
       { cat: 'Shipping & tracking', q: 'How long does delivery take?', a: 'Orders are dispatched within 24 hours on working days and usually arrive in 3–5 working days. Remote pincodes may take up to 7 working days.' },
-      { cat: 'Shipping & tracking', q: 'How much is shipping?', a: 'Free on prepaid orders above ₹899. Prepaid orders below ₹899 have a ₹49 shipping fee, and Cash on Delivery orders have a ₹79 COD fee.' },
+      { cat: 'Shipping & tracking', q: 'How much is shipping?', a: 'Free on every order. Cash on Delivery is available with no extra fee.' },
       { cat: 'Shipping & tracking', q: 'How do I track my order?', a: 'Use the Track order page with your order number and the mobile number used for the order.' },
       { cat: 'Returns & replacements', q: 'Can I return a product?', a: 'For hygiene and safety reasons, opened or used skincare cannot be returned.' },
       { cat: 'Returns & replacements', q: 'My order arrived damaged or wrong. What now?', a: 'Write to us within 48 hours of delivery with your order number and a photo or unboxing video. We will send a free replacement or refund that item.' }
@@ -373,11 +373,11 @@ const groups = [
 
   { id: 'policies', title: 'Policy pages', note: 'Shipping, returns, privacy and terms. Each item is one heading with its text. Please have these checked by your legal adviser.', fields: [
     t('pol.date', 'Last updated date', '5 December 2026', 40),
-    a('pdp.ship', 'Shipping & returns text on every product page', 'Dispatched within 24 hours on working days and usually delivered in 3–5 working days. Free shipping on prepaid orders above ₹899.\nOpened skincare cannot be returned for hygiene reasons; if anything arrives damaged or wrong, write to us within 48 hours for a free replacement.', 800),
+    a('pdp.ship', 'Shipping & returns text on every product page', 'Dispatched within 24 hours on working days and usually delivered in 3–5 working days. Free shipping on every order.\nOpened skincare cannot be returned for hygiene reasons; if anything arrives damaged or wrong, write to us within 48 hours for a free replacement.', 800),
     rows('pol.shipping', 'Shipping policy', [C('h', 'Heading'), C('t', 'Text', 'area', 2000)], [
       { h: 'Dispatch', t: 'Orders are packed and dispatched within 24 hours on working days (Monday to Saturday). Orders placed on Sundays or public holidays ship the next working day.' },
       { h: 'Delivery time', t: 'Most orders arrive within 3–5 working days across India. Remote pincodes and the North-East may take up to 7 working days.' },
-      { h: 'Shipping charges', t: 'Free shipping on prepaid orders above ₹899. Prepaid orders below ₹899 have a ₹49 shipping fee. Cash on Delivery orders have a ₹79 COD fee.' },
+      { h: 'Shipping charges', t: 'Free shipping on every order. Cash on Delivery is available with no extra fee.' },
       { h: 'Tracking', t: 'Once your parcel ships, you receive tracking details. You can also track it any time on our Track Order page with your order number and mobile number.' },
       { h: 'Failed delivery', t: 'If a delivery fails because the address is incomplete or no one is available after three attempts, the parcel returns to us. We will contact you to arrange re-delivery; shipping may be charged again.' }], 20),
     rows('pol.refund', 'Returns & replacements policy', [C('h', 'Heading'), C('t', 'Text', 'area', 2000)], [
